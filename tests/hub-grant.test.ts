@@ -121,16 +121,57 @@ describe('HubGrantGate', () => {
     });
   });
 
-  test('a write probe that succeeds is never treated as a grant', async () => {
+  test('a write probe the API accepts switches writes off for the process and is never sent again', async () => {
     const { client, gate } = setup();
-    client.v3Responses.set(write(8), { status: 201, body: { id: 1 } });
-    await expect(as('ag_at_a', () => gate.assert('write', 8))).rejects.toBeInstanceOf(
-      MarketplaceError
-    );
-    client.v3Responses.set(write(8), problem(422, 'validation_failed'));
-    const before = client.v3Calls.length;
-    await as('ag_at_a', () => gate.assert('write', 8));
-    expect(client.v3Calls.length).toBe(before + 1);
+    const log = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      client.v3Responses.set(write(8), { status: 201, body: { id: 77 } });
+      const first = await as('ag_at_a', () => gate.assert('write', 8)).catch((error) => error);
+      expect(first).toMatchObject({ status: 500 });
+      expect(first.retryable).not.toBe(true);
+      expect(first.message).toMatch(/operator/i);
+
+      client.v3Responses.set(write(8), problem(422, 'validation_failed'));
+      const before = client.v3Calls.filter((call) => call.options.method === 'POST').length;
+      await expect(as('ag_at_b', () => gate.assert('write', 8))).rejects.toMatchObject({
+        status: 500,
+      });
+      await as('ag_at_b', () => gate.assert('read'));
+      expect(client.v3Calls.filter((call) => call.options.method === 'POST')).toHaveLength(before);
+
+      const lines = log.mock.calls.map(([line]) => String(line));
+      expect(lines.filter((line) => line.includes('hub_grant_write_probe_accepted'))).toHaveLength(
+        1
+      );
+      expect(lines.join('')).toContain('"account_id":8');
+      expect(lines.join('')).not.toContain('ag_at_a');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test.each([
+    ['read', READ, 403, 'permission_denied'],
+    ['write', write(8), 400, 'bad_request'],
+  ] as const)(
+    'a %s probe refused with a lasting 4xx is reported without "retry"',
+    async (need, key, status, code) => {
+      const { client, gate } = setup();
+      client.v3Responses.set(key, problem(status, code));
+      const error = await as('ag_at_a', () => gate.assert(need, 8)).catch((caught) => caught);
+      expect(error).toMatchObject({ status: 403, problem: { code } });
+      expect(error.retryable).not.toBe(true);
+      expect(error.message).not.toMatch(/retry/i);
+    }
+  );
+
+  test('a probe timed out by the API (408) stays retryable', async () => {
+    const { client, gate } = setup();
+    client.v3Responses.set(READ, problem(408, 'request_timeout'));
+    await expect(as('ag_at_a', () => gate.assert('read'))).rejects.toMatchObject({
+      status: 503,
+      retryable: true,
+    });
   });
 
   test('a cached grant makes no request within the TTL and re-probes after it', async () => {

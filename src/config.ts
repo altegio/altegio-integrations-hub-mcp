@@ -1,9 +1,15 @@
 import { resolve } from 'node:path';
 import { z } from 'zod';
 
+// A line left empty in .env (`ALTEGIO_PARTNER_TOKEN=`) means the setting is not used.
+const optionalSecret = z.preprocess(
+  (value) => (value === '' ? undefined : value),
+  z.string().min(1).optional()
+);
+
 export const ConfigSchema = z.object({
-  ALTEGIO_PARTNER_TOKEN: z.string().min(1).optional(),
-  ALTEGIO_USER_TOKEN: z.string().min(1).optional(),
+  ALTEGIO_PARTNER_TOKEN: optionalSecret,
+  ALTEGIO_USER_TOKEN: optionalSecret,
   ALTEGIO_API_BASE: z.string().url().default('https://api.alteg.io/api/v1'),
   ALTEGIO_API_V3_BASE: z.string().url().default('https://api.alteg.io/api/v3'),
   ALTEGIO_APP_BASE: z.string().url().default('https://app.alteg.io'),

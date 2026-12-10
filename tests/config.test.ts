@@ -64,4 +64,10 @@ describe('configuration', () => {
       })
     ).toThrow();
   });
+
+  test('an empty token setting counts as unset, so a copied .env without a partner token boots', () => {
+    const config = loadConfig({ ALTEGIO_PARTNER_TOKEN: '', ALTEGIO_USER_TOKEN: '' });
+    expect(config.ALTEGIO_PARTNER_TOKEN).toBeUndefined();
+    expect(config.ALTEGIO_USER_TOKEN).toBeUndefined();
+  });
 });

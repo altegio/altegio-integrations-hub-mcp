@@ -258,20 +258,40 @@ export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
     ),
     tool(
       'integrations_hub_v3_update_app',
-      'Plan or change a v3 marketplace application with a merge patch: title, description, capabilities, setup page, setup mode and webhook address. A field set to null is cleared; an omitted field is kept. Scopes change only through integrations_hub_v3_replace_app_scopes.',
+      'Plan or change a v3 marketplace application with a merge patch: title, description, capabilities, setup page, setup mode and webhook address. A field set to null is cleared; an omitted field is kept. Changing the setup page or webhook address affects every installed business, so that apply requires the exact confirmation phrase shown by plan. Scopes change only through integrations_hub_v3_replace_app_scopes.',
       z
         .object({
           mode,
           partner_id: partnerId,
           marketplace_app_id: marketplaceAppId,
           patch: appPatch,
+          confirmation: z
+            .string()
+            .optional()
+            .describe(
+              'Exact phrase shown by plan mode; required when the patch changes setup_url or webhook_url'
+            ),
         })
         .strict(),
       {},
-      async ({ mode: applyMode, partner_id, marketplace_app_id, patch }) => {
+      async ({ mode: applyMode, partner_id, marketplace_app_id, patch, confirmation }) => {
         const operation = 'v3_update_app';
         const path = appPath(partner_id, marketplace_app_id);
-        if (applyMode === 'plan') return planned({ operation, method: 'PATCH', path, body: patch });
+        const phrase = `UPDATE V3 APP ${marketplace_app_id}`;
+        const addresses = 'setup_url' in patch || 'webhook_url' in patch;
+        if (applyMode === 'plan')
+          return planned({
+            operation,
+            method: 'PATCH',
+            path,
+            body: patch,
+            ...(addresses
+              ? {
+                  warning: `Changes where every installed business is sent. Apply requires: ${phrase}`,
+                }
+              : {}),
+          });
+        if (addresses) requireConfirmation(confirmation, phrase);
         const updated = await v3(path, {
           method: 'PATCH',
           body: patch,

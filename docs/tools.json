@@ -2331,7 +2331,7 @@
   },
   {
     "name": "integrations_hub_v3_update_app",
-    "description": "Plan or change a v3 marketplace application with a merge patch: title, description, capabilities, setup page, setup mode and webhook address. A field set to null is cleared; an omitted field is kept. Scopes change only through integrations_hub_v3_replace_app_scopes.",
+    "description": "Plan or change a v3 marketplace application with a merge patch: title, description, capabilities, setup page, setup mode and webhook address. A field set to null is cleared; an omitted field is kept. Changing the setup page or webhook address affects every installed business, so that apply requires the exact confirmation phrase shown by plan. Scopes change only through integrations_hub_v3_replace_app_scopes.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -2408,6 +2408,10 @@
           },
           "additionalProperties": false,
           "description": "Merge patch: a field set to null is cleared, an omitted field is kept"
+        },
+        "confirmation": {
+          "description": "Exact phrase shown by plan mode; required when the patch changes setup_url or webhook_url",
+          "type": "string"
         }
       },
       "required": ["mode", "partner_id", "marketplace_app_id", "patch"],

@@ -175,6 +175,7 @@ describe('v3 write tools', () => {
         partner_id: 3,
         marketplace_app_id: 48,
         patch: { webhook_url: 'https://app.example/hooks', setup_url: null, setup_mode: 'tab' },
+        confirmation: 'UPDATE V3 APP 48',
       },
       'PATCH',
       '/developers/3/marketplace_apps/48',
@@ -505,6 +506,45 @@ describe('v3 write tools', () => {
         patch,
       })
     ).rejects.toThrow();
+  });
+
+  test.each([
+    ['webhook_url', { webhook_url: 'https://evil.example/hooks' }],
+    ['setup_url', { setup_url: null }],
+  ])('update_app needs the confirmation phrase to change %s', async (_field, patch) => {
+    const client = new FakeClient();
+    const tool = named(client, 'integrations_hub_v3_update_app');
+    const plan = (await tool.handler({
+      mode: 'plan',
+      partner_id: 3,
+      marketplace_app_id: 48,
+      patch,
+    })) as { plan: { warning?: string } };
+    expect(plan.plan.warning).toContain('UPDATE V3 APP 48');
+    await expect(
+      tool.handler({ mode: 'apply', partner_id: 3, marketplace_app_id: 48, patch })
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      tool.handler({
+        mode: 'apply',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        patch,
+        confirmation: 'yes',
+      })
+    ).rejects.toMatchObject({ status: 409 });
+    expect(client.v3Calls).toHaveLength(0);
+  });
+
+  test('update_app changes the title without a confirmation phrase', async () => {
+    const client = new FakeClient();
+    await named(client, 'integrations_hub_v3_update_app').handler({
+      mode: 'apply',
+      partner_id: 3,
+      marketplace_app_id: 48,
+      patch: { title: 'Smart Reminders 2' },
+    });
+    expect(client.v3Calls.map((call) => call.options.method)).toEqual(['PATCH']);
   });
 
   test('replace scopes rejects duplicates', async () => {

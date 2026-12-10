@@ -8,9 +8,29 @@ export type GrantNeed = 'read' | 'write';
 const NO_ACCESS =
   'This connection has no Integrations Hub access. Sign in again through the Integrations Hub MCP server.';
 const READ_ONLY = 'This connection can read the Integrations Hub but cannot change it.';
+const WRITES_OFF =
+  'Integrations Hub changes are switched off on this server: the API accepted the empty request this server uses to check write access. Tell the server operator.';
+
+/** Only a timeout, rate limit, server error or network failure is worth retrying. */
+function transient(error: unknown): boolean {
+  if (!(error instanceof MarketplaceError)) return true;
+  return (
+    error.status === undefined ||
+    error.status === 408 ||
+    error.status === 429 ||
+    error.status >= 500
+  );
+}
 
 function unverified(error: unknown): MarketplaceError {
   const upstream = error instanceof MarketplaceError ? error : undefined;
+  if (!transient(error))
+    return new MarketplaceError(
+      `Could not confirm Integrations Hub access: the API answered ${upstream!.status}${upstream!.problem?.code ? ` ${upstream!.problem.code}` : ''}.`,
+      403,
+      undefined,
+      { problem: upstream!.problem, requestId: upstream!.requestId }
+    );
   return new MarketplaceError(
     'Could not verify Integrations Hub access right now; retry the call.',
     503,
@@ -32,6 +52,8 @@ export class HubGrantGate {
   private readonly maxEntries: number;
   private readonly now: () => number;
   private readonly granted = new Map<string, number>();
+  // Set once the write probe is ever accepted: sending it again could create an app per call.
+  private writesOff = false;
 
   constructor(
     private readonly client: Pick<MarketplaceClient, 'requestV3'>,
@@ -52,7 +74,9 @@ export class HubGrantGate {
       await this.probeRead();
       this.remember(`${fingerprint}:read`);
     }
-    if (need === 'read' || this.cached(`${fingerprint}:write`)) return;
+    if (need === 'read') return;
+    if (this.writesOff) throw new MarketplaceError(WRITES_OFF, 500);
+    if (this.cached(`${fingerprint}:write`)) return;
     await this.probeWrite(
       Number.isInteger(probeAccountId) && probeAccountId! > 0 ? probeAccountId! : 1
     );
@@ -80,13 +104,28 @@ export class HubGrantGate {
    */
   private async probeWrite(accountId: number): Promise<void> {
     let error: unknown;
+    let accepted: { status: number; body: unknown } | undefined;
     try {
-      await this.client.requestV3(`/developers/${accountId}/marketplace_apps`, {
+      accepted = await this.client.requestV3(`/developers/${accountId}/marketplace_apps`, {
         method: 'POST',
         body: {},
       });
     } catch (caught) {
       error = caught;
+    }
+    if (accepted) {
+      this.writesOff = true;
+      const id = (accepted.body as { id?: unknown } | undefined)?.id;
+      process.stderr.write(
+        `${JSON.stringify({
+          event: 'hub_grant_write_probe_accepted',
+          severity: 'ERROR',
+          account_id: accountId,
+          status: accepted.status,
+          ...(typeof id === 'number' || typeof id === 'string' ? { marketplace_app_id: id } : {}),
+        })}\n`
+      );
+      throw new MarketplaceError(WRITES_OFF, 500);
     }
     if (!(error instanceof MarketplaceError)) throw unverified(error);
     if (error.status === 422 || error.status === 404) return;
