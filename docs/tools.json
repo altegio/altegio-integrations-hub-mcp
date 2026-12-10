@@ -2002,6 +2002,97 @@
     }
   },
   {
+    "name": "integrations_hub_v3_get_app",
+    "description": "Get one v3 marketplace application: scopes, webhook and setup addresses, install link, OAuth client without its secret, readiness and publication status.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "partner_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Developer account ID: the same partner_id the v1 tools use; sent to API v3 as developer_id"
+        },
+        "marketplace_app_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "V3 marketplace application ID"
+        }
+      },
+      "required": ["partner_id", "marketplace_app_id"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "integrations_hub_v3_get_publication",
+    "description": "Get the marketplace card (publication) of a v3 application with its status and readiness by section. 404 when the card has not been created yet.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "partner_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Developer account ID: the same partner_id the v1 tools use; sent to API v3 as developer_id"
+        },
+        "marketplace_app_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "V3 marketplace application ID"
+        }
+      },
+      "required": ["partner_id", "marketplace_app_id"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "integrations_hub_v3_get_scope_catalog",
+    "description": "Get the catalog of Location scopes a v3 marketplace application may request, grouped with titles, hints and badges. Use these codes with integrations_hub_v3_replace_app_scopes.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "integrations_hub_v3_list_apps",
+    "description": "List the v3 marketplace applications of a developer account, one cursor page at a time. v1 applications are not listed here; use integrations_hub_list_applications for them. Pass next_cursor as cursor while has_more is true.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "partner_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Developer account ID: the same partner_id the v1 tools use; sent to API v3 as developer_id"
+        },
+        "cursor": { "description": "next_cursor from the previous page", "type": "string" },
+        "limit": {
+          "description": "Page size, 1-100; default 25",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": ["partner_id"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "integrations_hub_validate_lifecycle_callback",
     "description": "Validate and normalize an uninstall/freeze/payment callback payload against the owned developer-account token without revealing it.",
     "readOnly": true,

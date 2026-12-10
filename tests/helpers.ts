@@ -1,5 +1,10 @@
 import type { Config } from '../src/config.js';
-import { MarketplaceClient, type RequestOptions } from '../src/client.js';
+import {
+  MarketplaceClient,
+  type RequestOptions,
+  type V3RequestOptions,
+  type V3Response,
+} from '../src/client.js';
 
 export const testConfig: Config = {
   ALTEGIO_PARTNER_TOKEN: 'partner-test-token',
@@ -19,6 +24,9 @@ export class FakeClient extends MarketplaceClient {
   calls: Array<{ path: string; options: RequestOptions }> = [];
   applications: Array<Record<string, unknown>> = [{ id: 7, slug: 'ExistingApp' }];
   responses = new Map<string, unknown>();
+  v3Calls: Array<{ path: string; options: V3RequestOptions }> = [];
+  /** Keyed by `METHOD path`; a function answers per call, an Error is thrown. */
+  v3Responses = new Map<string, unknown>();
 
   constructor() {
     super({ ...testConfig, ALTEGIO_USER_TOKEN: 'user-test-token' });
@@ -27,6 +35,14 @@ export class FakeClient extends MarketplaceClient {
   override async request(path: string, options: RequestOptions): Promise<unknown> {
     this.calls.push({ path, options });
     return this.responses.get(path) ?? { success: true, data: {} };
+  }
+
+  override async requestV3(path: string, options: V3RequestOptions): Promise<V3Response> {
+    this.v3Calls.push({ path, options });
+    const answer = this.v3Responses.get(`${options.method ?? 'GET'} ${path}`);
+    const resolved = typeof answer === 'function' ? (answer as () => unknown)() : answer;
+    if (resolved instanceof Error) throw resolved;
+    return (resolved as V3Response | undefined) ?? { status: 200, body: {} };
   }
 
   override async ownedApplications(partnerId: number): Promise<Array<Record<string, unknown>>> {
