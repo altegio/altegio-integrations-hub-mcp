@@ -260,6 +260,25 @@ describe('version choice before creating an application', () => {
     }
   });
 
+  test.each([V1, V3])(
+    '%s on a 2025-era session still asks when the request carries 2026-07-28 metadata',
+    async (name) => {
+      const { client, close } = await connect({});
+      try {
+        const result = await client.callTool({
+          name,
+          arguments: argsFor(name, 'apply'),
+          _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' },
+        });
+        expect(asked).toHaveLength(1);
+        expect(result.isError).toBe(true);
+        expect(writes).toEqual([]);
+      } finally {
+        await close();
+      }
+    }
+  );
+
   test.each([
     ['v3', false],
     ['v1', true],

@@ -1,6 +1,5 @@
 import {
   CLIENT_CAPABILITIES_META_KEY,
-  PROTOCOL_VERSION_META_KEY,
   inputRequired,
   inputResponse,
   type ClientCapabilities,
@@ -25,6 +24,8 @@ const toolFor = { v1: V1_CREATE_TOOL, v3: V3_CREATE_TOOL } as const;
 type AppVersion = keyof typeof toolFor;
 
 const QUESTION_KEY = 'app_version';
+// Sessions are bound to a revision at initialize; a 2025-era client may still send 2026 metadata.
+const FIRST_MODERN_REVISION = '2026-07-28';
 // A person answers this question; the SDK default of 60 seconds is too short for that.
 const ANSWER_TIMEOUT_MS = 600_000;
 
@@ -85,11 +86,12 @@ export async function confirmAppVersion(
     toolName === V1_CREATE_TOOL ? 'v1' : toolName === V3_CREATE_TOOL ? 'v3' : undefined;
   if (!own || args.mode !== 'apply') return undefined;
 
-  const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
-  if (envelope?.[PROTOCOL_VERSION_META_KEY] !== undefined) {
+  const revision = server.getNegotiatedProtocolVersion();
+  if (revision !== undefined && revision >= FIRST_MODERN_REVISION) {
+    const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
     const answer = inputResponse(ctx.mcpReq.inputResponses, QUESTION_KEY);
     if (answer.kind === 'missing') {
-      if (!canAsk(envelope[CLIENT_CAPABILITIES_META_KEY] as ClientCapabilities | undefined))
+      if (!canAsk(envelope?.[CLIENT_CAPABILITIES_META_KEY] as ClientCapabilities | undefined))
         return undefined;
       return inputRequired({ inputRequests: { [QUESTION_KEY]: inputRequired.elicit(question) } });
     }
@@ -100,7 +102,11 @@ export async function confirmAppVersion(
   if (!canAsk(server.getClientCapabilities())) return undefined;
   let answer: ElicitResult;
   try {
-    answer = await ctx.mcpReq.elicitInput(question, { timeout: ANSWER_TIMEOUT_MS });
+    // Sent on the stream of this tools/call, not the session's GET stream that a host may not open.
+    answer = await ctx.mcpReq.elicitInput(question, {
+      timeout: ANSWER_TIMEOUT_MS,
+      relatedRequestId: ctx.mcpReq.id,
+    });
   } catch {
     answer = { action: 'cancel' };
   }

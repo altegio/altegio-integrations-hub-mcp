@@ -2,8 +2,27 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { once } from 'node:events';
+import { feedbackLog } from '../src/feedback.js';
 import { createApp } from '../src/http-server.js';
 import { testConfig } from './helpers.js';
+
+/** JSON-RPC messages of an SSE response, in order. */
+async function* sseMessages(response: Response): AsyncGenerator<unknown> {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for await (const chunk of response.body!) {
+    buffer += decoder.decode(chunk as Uint8Array, { stream: true });
+    let end: number;
+    while ((end = buffer.indexOf('\n\n')) !== -1) {
+      const data = buffer
+        .slice(0, end)
+        .split('\n')
+        .find((line) => line.startsWith('data: '));
+      buffer = buffer.slice(end + 2);
+      if (data) yield JSON.parse(data.slice('data: '.length));
+    }
+  }
+}
 
 describe('HTTP request boundaries', () => {
   let server: Server;
@@ -283,9 +302,101 @@ describe('Hub grant gate over HTTP', () => {
     expect(v1Requests).toHaveLength(2);
   });
 
+  test('the version question reaches a host that only POSTs, on the stream of its own call', async () => {
+    await start(false);
+    const opened = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: { elicitation: { form: {} } },
+          clientInfo: { name: 'post-only', version: '1' },
+        },
+      }),
+    });
+    await opened.text();
+    const own = {
+      ...headers,
+      'mcp-session-id': opened.headers.get('mcp-session-id')!,
+      'x-altegio-user-token': 'ag_at_rw',
+    };
+    await (
+      await fetch(url, {
+        method: 'POST',
+        headers: own,
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      })
+    ).text();
+
+    // No GET stream is opened: a question sent to it would never arrive.
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 3_000);
+    try {
+      const stream = await fetch(url, {
+        method: 'POST',
+        headers: own,
+        signal: abort.signal,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'integrations_hub_v3_create_app',
+            arguments: {
+              mode: 'apply',
+              partner_id: 3,
+              app_version: 'v3',
+              app: { title: 'Smart Reminders' },
+              idempotency_key: 'post-only-host',
+            },
+          },
+        }),
+      });
+      const events = sseMessages(stream);
+      const question = (await events.next()).value as { id: number; method: string };
+      expect(question.method).toBe('elicitation/create');
+      await (
+        await fetch(url, {
+          method: 'POST',
+          headers: own,
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: question.id,
+            result: { action: 'accept', content: { app_version: 'v3' } },
+          }),
+        })
+      ).text();
+      const answer = (await events.next()).value as { id: number };
+      expect(answer.id).toBe(2);
+      expect(v3Requests.map((line) => line.split(' ').slice(0, 2).join(' '))).toContain(
+        'GET /developers/3/marketplace_apps'
+      );
+    } finally {
+      clearTimeout(timer);
+      abort.abort();
+    }
+  });
+
   test('the feedback tool is never gated', async () => {
     await start(true);
-    await call(await session(), 'ag_at_read', 'feedback_submit', {});
+    const logged: string[] = [];
+    vi.spyOn(feedbackLog, 'write').mockImplementation((line) => {
+      logged.push(line);
+    });
+    const text = await call(await session(), 'ag_at_read', 'feedback_submit', {
+      kind: 'bug',
+      summary: 'list_installations ignores status',
+      goal: 'List the active installations of application 7 for the developer.',
+      observed: 'Installations in every status came back.',
+      expected: 'Only active installations.',
+      impact: 'workaround',
+    });
+    expect(text).toMatch(/^Recorded bug report fb_[0-9a-f]{12} /);
+    expect(logged).toHaveLength(1);
     expect(v3Requests).toEqual([]);
   });
 
