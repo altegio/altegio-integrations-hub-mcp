@@ -1,23 +1,51 @@
 import type { Config } from './config.js';
 import { requestContext } from './context.js';
-import { MarketplaceError } from './errors.js';
+import { MarketplaceError, type ProblemDetails } from './errors.js';
 
-export type AuthLane = 'public' | 'user' | 'partner';
+export type AuthLane = 'public' | 'user' | 'partner' | 'v3';
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   lane: AuthLane;
   host?: 'api' | 'app';
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
+  contentType?: 'application/json' | 'application/merge-patch+json';
   idempotencyKey?: string;
   partnerToken?: string;
+}
+
+export type V3RequestOptions = Omit<RequestOptions, 'lane' | 'host' | 'partnerToken'>;
+
+export interface V3Response {
+  status: number;
+  body: unknown;
+  requestId?: string;
+  rateLimit?: { policy?: string; remaining?: string; reset?: string };
 }
 
 interface ApiEnvelope {
   success?: boolean;
   data?: unknown;
   meta?: unknown;
+}
+
+const problemFields = ['type', 'title', 'detail', 'code', 'instance'] as const;
+
+function problemFrom(body: unknown): ProblemDetails | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const record = body as Record<string, unknown>;
+  if (typeof record.code !== 'string' && typeof record.type !== 'string') return undefined;
+  const problem: ProblemDetails = {};
+  for (const field of problemFields) {
+    if (typeof record[field] === 'string') problem[field] = record[field];
+  }
+  if (Array.isArray(record.errors)) problem.errors = record.errors;
+  return problem;
+}
+
+function header(response: Response, name: string): string | undefined {
+  return response.headers.get(name) ?? undefined;
 }
 
 export class MarketplaceClient {
@@ -27,29 +55,19 @@ export class MarketplaceClient {
     return requestContext()?.userToken ?? this.config.ALTEGIO_USER_TOKEN;
   }
 
-  async request(path: string, options: RequestOptions): Promise<unknown> {
-    const method = options.method ?? 'GET';
-    const base =
-      options.host === 'app' ? this.config.ALTEGIO_APP_BASE : this.config.ALTEGIO_API_BASE;
-    const url = new URL(`${base.replace(/\/$/, '')}/${path.replace(/^\//, '')}`);
-    for (const [key, value] of Object.entries(options.query ?? {})) {
-      if (value !== undefined) url.searchParams.set(key, String(value));
-    }
+  private requireUserToken(): string {
+    const token = this.userToken();
+    if (!token)
+      throw new MarketplaceError('An Altegio user token is required for this operation.', 401);
+    return token;
+  }
 
-    const headers: Record<string, string> = { Accept: 'application/vnd.api.v2+json' };
-    if (options.lane !== 'public') {
-      const auth = [`Bearer ${options.partnerToken ?? this.config.ALTEGIO_PARTNER_TOKEN}`];
-      if (options.lane === 'user') {
-        const token = this.userToken();
-        if (!token)
-          throw new MarketplaceError('An Altegio user token is required for this operation.', 401);
-        auth.push(`User ${token}`);
-      }
-      headers.Authorization = auth.join(', ');
-    }
-    if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
-    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
-
+  private async send(
+    url: URL,
+    method: string,
+    headers: Record<string, string>,
+    body: unknown
+  ): Promise<{ response: Response; parsed: unknown }> {
     const callerSignal = requestContext()?.signal;
     const signal = AbortSignal.any([
       AbortSignal.timeout(30_000),
@@ -59,7 +77,7 @@ export class MarketplaceClient {
     const response = await fetch(url, {
       method,
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     });
     const text = await response.text();
@@ -71,6 +89,37 @@ export class MarketplaceClient {
         parsed = { message: text.slice(0, 1000) };
       }
     }
+    return { response, parsed };
+  }
+
+  private url(base: string, path: string, query: RequestOptions['query']): URL {
+    const url = new URL(`${base.replace(/\/$/, '')}/${path.replace(/^\//, '')}`);
+    for (const [key, value] of Object.entries(query ?? {})) {
+      if (value !== undefined) url.searchParams.set(key, String(value));
+    }
+    return url;
+  }
+
+  async request(path: string, options: RequestOptions): Promise<unknown> {
+    if (options.lane === 'v3') return (await this.requestV3(path, options)).body;
+    const method = options.method ?? 'GET';
+    const base =
+      options.host === 'app' ? this.config.ALTEGIO_APP_BASE : this.config.ALTEGIO_API_BASE;
+    const url = this.url(base, path, options.query);
+
+    const headers: Record<string, string> = { Accept: 'application/vnd.api.v2+json' };
+    if (options.lane !== 'public') {
+      const partnerToken = options.partnerToken ?? this.config.ALTEGIO_PARTNER_TOKEN;
+      if (!partnerToken)
+        throw new MarketplaceError('ALTEGIO_PARTNER_TOKEN is required for v1 tools.', 500);
+      const auth = [`Bearer ${partnerToken}`];
+      if (options.lane === 'user') auth.push(`User ${this.requireUserToken()}`);
+      headers.Authorization = auth.join(', ');
+    }
+    if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+
+    const { response, parsed } = await this.send(url, method, headers, options.body);
     if (!response.ok) {
       const envelope = parsed as ApiEnvelope | null;
       throw new MarketplaceError(
@@ -80,6 +129,45 @@ export class MarketplaceClient {
       );
     }
     return parsed;
+  }
+
+  /** Public API v3: the caller's own token is the only credential, and errors are problem+json. */
+  async requestV3(path: string, options: V3RequestOptions): Promise<V3Response> {
+    const method = options.method ?? 'GET';
+    const url = this.url(this.config.ALTEGIO_API_V3_BASE, path, options.query);
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Authorization: `Bearer ${this.requireUserToken()}`,
+    };
+    if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+    if (options.body !== undefined)
+      headers['Content-Type'] = options.contentType ?? 'application/json';
+
+    const { response, parsed } = await this.send(url, method, headers, options.body);
+    const requestId = header(response, 'x-request-id');
+    if (!response.ok) {
+      const problem = problemFrom(parsed);
+      throw new MarketplaceError(
+        `Altegio request failed (${response.status}) for ${method} ${url.pathname}`,
+        response.status,
+        problem ? undefined : parsed,
+        {
+          problem,
+          retryable: response.status === 429 || response.status >= 500,
+          retryAfter: header(response, 'retry-after'),
+          requestId,
+        }
+      );
+    }
+    const policy = header(response, 'ratelimit-policy');
+    const remaining = header(response, 'ratelimit-remaining');
+    const reset = header(response, 'ratelimit-reset');
+    return {
+      status: response.status,
+      body: parsed,
+      ...(requestId ? { requestId } : {}),
+      ...(policy || remaining || reset ? { rateLimit: { policy, remaining, reset } } : {}),
+    };
   }
 
   async ownedApplications(partnerId: number): Promise<Array<Record<string, unknown>>> {

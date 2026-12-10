@@ -2,9 +2,10 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 
 export const ConfigSchema = z.object({
-  ALTEGIO_PARTNER_TOKEN: z.string().min(1),
+  ALTEGIO_PARTNER_TOKEN: z.string().min(1).optional(),
   ALTEGIO_USER_TOKEN: z.string().min(1).optional(),
   ALTEGIO_API_BASE: z.string().url().default('https://api.alteg.io/api/v1'),
+  ALTEGIO_API_V3_BASE: z.string().url().default('https://api.alteg.io/api/v3'),
   ALTEGIO_APP_BASE: z.string().url().default('https://app.alteg.io'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8094),
   MCP_HTTP_HOST: z.string().min(1).default('127.0.0.1'),
@@ -14,6 +15,10 @@ export const ConfigSchema = z.object({
     .default('https://mcp.alteg.io,https://claude.ai,https://chatgpt.com'),
   MCP_HTTP_MAX_SESSIONS: z.coerce.number().int().min(1).default(384),
   INTEGRATIONS_HUB_MCP_STATE_DIR: z.string().default('.integrations-hub-mcp'),
+  INTEGRATIONS_HUB_REQUIRE_HUB_GRANT: z
+    .enum(['', '0', '1', 'false', 'true'])
+    .default('')
+    .transform((value) => value === '1' || value === 'true'),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

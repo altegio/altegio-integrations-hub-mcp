@@ -4,6 +4,7 @@ import { MarketplaceClient, type RequestOptions } from '../src/client.js';
 export const testConfig: Config = {
   ALTEGIO_PARTNER_TOKEN: 'partner-test-token',
   ALTEGIO_API_BASE: 'https://api.example.test/api/v1',
+  ALTEGIO_API_V3_BASE: 'https://api.example.test/api/v3',
   ALTEGIO_APP_BASE: 'https://app.example.test',
   PORT: 8094,
   MCP_HTTP_HOST: '127.0.0.1',
@@ -11,6 +12,7 @@ export const testConfig: Config = {
   MCP_HTTP_ALLOWED_ORIGINS: 'https://client.example.test',
   MCP_HTTP_MAX_SESSIONS: 384,
   INTEGRATIONS_HUB_MCP_STATE_DIR: '/tmp/altegio-integrations-hub-mcp-test-state',
+  INTEGRATIONS_HUB_REQUIRE_HUB_GRANT: false,
 };
 
 export class FakeClient extends MarketplaceClient {
