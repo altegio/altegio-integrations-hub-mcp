@@ -1,5 +1,9 @@
-import { describe, expect, test, vi } from 'vitest';
+import { once } from 'node:events';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { MarketplaceClient } from '../src/client.js';
 import { createServer } from '../src/server.js';
 import { runWithContext } from '../src/context.js';
 import { MarketplaceError } from '../src/errors.js';
@@ -89,6 +93,102 @@ describe('HubGrantGate', () => {
     expect(client.v3Calls.at(-1)!.path).toBe('/developers/1/marketplace_apps');
   });
 
+  // 1e21 is an integer in JS but renders as "1e+21": the API answers 404 before it checks scopes.
+  test.each([1e21, 2_147_483_648, Number.MAX_SAFE_INTEGER])(
+    'account %s, outside the API id range, is probed as id 1',
+    async (id) => {
+      const { client, gate } = setup();
+      await as('ag_at_a', () => gate.assert('write', id));
+      expect(client.v3Calls.at(-1)!.path).toBe('/developers/1/marketplace_apps');
+    }
+  );
+
+  test('the largest API id is probed as itself', async () => {
+    const { client, gate } = setup();
+    client.v3Responses.set(write(2_147_483_647), problem(422, 'validation_failed'));
+    await as('ag_at_a', () => gate.assert('write', 2_147_483_647));
+    expect(client.v3Calls.at(-1)!.path).toBe('/developers/2147483647/marketplace_apps');
+  });
+
+  test.each([
+    ['another code', problem(404, 'route_not_found')],
+    [
+      'no problem document',
+      new MarketplaceError('Altegio request failed (404)', 404, { message: 'Not Found' }),
+    ],
+  ])('a 404 with %s on the write probe is not a grant', async (_label, answer) => {
+    const { client, gate } = setup();
+    client.v3Responses.set(write(8), answer);
+    await expect(as('ag_at_a', () => gate.assert('write', 8))).rejects.toMatchObject({
+      status: 403,
+      message: expect.stringContaining('Could not confirm Integrations Hub access'),
+    });
+    client.v3Responses.set(write(8), problem(422, 'validation_failed'));
+    const before = client.v3Calls.length;
+    await as('ag_at_a', () => gate.assert('write', 8));
+    expect(client.v3Calls.length).toBe(before + 1);
+  });
+
+  test.each([
+    ['204 without a body', { status: 204, body: null }],
+    ['200 page that is not JSON', { status: 200, body: { message: '<html>Sign in</html>' } }],
+    ['200 other JSON', { status: 200, body: { object: 'list', data: [] } }],
+  ])('read is not granted on %s', async (_label, answer) => {
+    const { client, gate } = setup();
+    client.v3Responses.set(READ, answer);
+    await expect(as('ag_at_a', () => gate.assert('read'))).rejects.toMatchObject({
+      status: 403,
+      message: expect.stringContaining('Could not confirm Integrations Hub access'),
+    });
+    client.v3Responses.set(READ, { status: 200, body: { object: 'scope_catalog' } });
+    await as('ag_at_a', () => gate.assert('read'));
+    expect(client.v3Calls).toHaveLength(2);
+  });
+
+  describe('redirects are not followed', () => {
+    let api: HttpServer;
+    let base: string;
+    beforeEach(async () => {
+      // A redirect to a sign-in page that answers 200, as a routing fault could produce.
+      api = createHttpServer((request, response) => {
+        if (request.url?.startsWith('/api/v3/')) {
+          response.writeHead(302, { location: '/login' }).end();
+          return;
+        }
+        response.writeHead(200, { 'content-type': 'text/html' }).end('<html>Sign in</html>');
+      });
+      api.listen(0, '127.0.0.1');
+      await once(api, 'listening');
+      base = `http://127.0.0.1:${(api.address() as AddressInfo).port}/api/v3`;
+    });
+    afterEach(() => new Promise<void>((resolve) => api.close(() => resolve())));
+
+    test('a redirected read probe is not a grant', async () => {
+      const gate = new HubGrantGate(
+        new MarketplaceClient({ ...testConfig, ALTEGIO_API_V3_BASE: base })
+      );
+      await expect(as('ag_at_a', () => gate.assert('read'))).rejects.toMatchObject({
+        status: 403,
+        message: expect.stringContaining('answered 302'),
+      });
+    });
+
+    test('a redirected write probe neither grants nor switches writes off', async () => {
+      const client = new MarketplaceClient({ ...testConfig, ALTEGIO_API_V3_BASE: base });
+      const requestV3 = client.requestV3.bind(client);
+      vi.spyOn(client, 'requestV3').mockImplementation((path, options) =>
+        path === '/marketplace_app_scopes'
+          ? Promise.resolve({ status: 200, body: { object: 'scope_catalog' } })
+          : requestV3(path, options)
+      );
+      const gate = new HubGrantGate(client);
+      await expect(as('ag_at_a', () => gate.assert('write', 8))).rejects.toMatchObject({
+        status: 403,
+        message: expect.stringContaining('answered 302'),
+      });
+    });
+  });
+
   test.each([
     ['read', READ],
     ['write', write(8)],
@@ -104,7 +204,9 @@ describe('HubGrantGate', () => {
       expect(error).toMatchObject({ status: 503, retryable: true });
       client.v3Responses.set(
         key,
-        key === READ ? { status: 200, body: {} } : problem(422, 'validation_failed')
+        key === READ
+          ? { status: 200, body: { object: 'scope_catalog' } }
+          : problem(422, 'validation_failed')
       );
       const before = client.v3Calls.length;
       await as('ag_at_a', () => gate.assert(need, 8));

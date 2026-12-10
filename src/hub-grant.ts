@@ -8,6 +8,8 @@ export type GrantNeed = 'read' | 'write';
 const NO_ACCESS =
   'This connection has no Integrations Hub access. Sign in again through the Integrations Hub MCP server.';
 const READ_ONLY = 'This connection can read the Integrations Hub but cannot change it.';
+// API ids are 32-bit; a larger JS number can render as "1e+21", which the API refuses before scopes.
+const MAX_API_ID = 2_147_483_647;
 const WRITES_OFF =
   'Integrations Hub changes are switched off on this server: the API accepted the empty request this server uses to check write access. Tell the server operator.';
 
@@ -78,14 +80,17 @@ export class HubGrantGate {
     if (this.writesOff) throw new MarketplaceError(WRITES_OFF, 500);
     if (this.cached(`${fingerprint}:write`)) return;
     await this.probeWrite(
-      Number.isInteger(probeAccountId) && probeAccountId! > 0 ? probeAccountId! : 1
+      Number.isInteger(probeAccountId) && probeAccountId! >= 1 && probeAccountId! <= MAX_API_ID
+        ? probeAccountId!
+        : 1
     );
     this.remember(`${fingerprint}:write`);
   }
 
   private async probeRead(): Promise<void> {
+    let answer: { status: number; body: unknown };
     try {
-      await this.client.requestV3('/marketplace_app_scopes', {});
+      answer = await this.client.requestV3('/marketplace_app_scopes', { redirect: 'manual' });
     } catch (error) {
       if (
         error instanceof MarketplaceError &&
@@ -96,11 +101,19 @@ export class HubGrantGate {
         throw new MarketplaceError(NO_ACCESS, 403);
       throw unverified(error);
     }
+    const catalog = answer.body as { object?: unknown } | null;
+    if (answer.status !== 200 || catalog?.object !== 'scope_catalog')
+      throw new MarketplaceError(
+        `Could not confirm Integrations Hub access: the API answered ${answer.status} without the scope catalog.`,
+        403
+      );
   }
 
   /**
    * An empty create can never succeed (title is required). The v3 gate checks the scope before
-   * account membership, so 422 (member) and 404 (not a member) both prove the write scope.
+   * account membership, so 422 (member) and 404 resource_not_found (not a member) both prove the
+   * write scope. The account id is always a decimal 1..2^31-1: any other path segment gets a 404
+   * before the scope check.
    */
   private async probeWrite(accountId: number): Promise<void> {
     let error: unknown;
@@ -109,6 +122,7 @@ export class HubGrantGate {
       accepted = await this.client.requestV3(`/developers/${accountId}/marketplace_apps`, {
         method: 'POST',
         body: {},
+        redirect: 'manual',
       });
     } catch (caught) {
       error = caught;
@@ -128,7 +142,11 @@ export class HubGrantGate {
       throw new MarketplaceError(WRITES_OFF, 500);
     }
     if (!(error instanceof MarketplaceError)) throw unverified(error);
-    if (error.status === 422 || error.status === 404) return;
+    if (
+      error.status === 422 ||
+      (error.status === 404 && error.problem?.code === 'resource_not_found')
+    )
+      return;
     if (error.status === 403 && error.problem?.code === 'missing_scope')
       throw new MarketplaceError(READ_ONLY, 403);
     if (error.status === 401) throw new MarketplaceError(NO_ACCESS, 403);

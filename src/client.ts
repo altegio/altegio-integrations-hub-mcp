@@ -13,6 +13,8 @@ export interface RequestOptions {
   contentType?: 'application/json' | 'application/merge-patch+json';
   idempotencyKey?: string;
   partnerToken?: string;
+  /** 'manual' returns a 3xx as an error instead of following it. */
+  redirect?: 'manual';
 }
 
 export type V3RequestOptions = Omit<RequestOptions, 'lane' | 'host' | 'partnerToken'>;
@@ -66,7 +68,8 @@ export class MarketplaceClient {
     url: URL,
     method: string,
     headers: Record<string, string>,
-    body: unknown
+    body: unknown,
+    redirect: 'manual' | 'follow' = 'follow'
   ): Promise<{ response: Response; parsed: unknown }> {
     const callerSignal = requestContext()?.signal;
     const signal = AbortSignal.any([
@@ -78,6 +81,7 @@ export class MarketplaceClient {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      redirect,
       signal,
     });
     const text = await response.text();
@@ -143,7 +147,13 @@ export class MarketplaceClient {
     if (options.body !== undefined)
       headers['Content-Type'] = options.contentType ?? 'application/json';
 
-    const { response, parsed } = await this.send(url, method, headers, options.body);
+    const { response, parsed } = await this.send(
+      url,
+      method,
+      headers,
+      options.body,
+      options.redirect
+    );
     const requestId = header(response, 'x-request-id');
     if (!response.ok) {
       const problem = problemFrom(parsed);
