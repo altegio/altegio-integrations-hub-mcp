@@ -5,6 +5,7 @@ import { PendingIdempotencyError, type IdempotencyStore } from './idempotency.js
 import { planned, requireConfirmation } from './safety.js';
 import { httpsUrl, mode, positiveId } from './schemas.js';
 import { bodyResult, tool, type ToolSpec } from './tools.js';
+import { VERSION_CHOICE } from './version-choice.js';
 
 export interface V3ToolDeps {
   client: MarketplaceClient;
@@ -206,7 +207,7 @@ export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
     ),
     tool(
       'integrations_hub_v3_create_app',
-      'Plan or create a v3 marketplace application together with its OAuth client. The new application has no scopes and no publication card, and its OAuth client secret is issued only in the Developer Hub. Requires a durable idempotency_key: a repeated apply with the same key returns the stored result instead of creating a second application.',
+      `Plan or create a v3 marketplace application together with its OAuth client. The new application has no scopes and no publication card, and its OAuth client secret is issued only in the Developer Hub. Requires a durable idempotency_key: a repeated apply with the same key returns the stored result instead of creating a second application. ${VERSION_CHOICE}`,
       z
         .object({
           mode,

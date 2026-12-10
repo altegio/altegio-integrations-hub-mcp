@@ -8,6 +8,7 @@ import {
   type Tool,
   type ServerContext,
   type CallToolResult,
+  type InputRequiredResult,
 } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Config } from './config.js';
@@ -23,6 +24,7 @@ import { MarketplaceClient } from './client.js';
 import { HubGrantGate } from './hub-grant.js';
 import { redactSecrets } from './redact.js';
 import { buildTools, type ToolCall, type ToolSpec } from './tools.js';
+import { confirmAppVersion, VERSION_CHOICE } from './version-choice.js';
 import { parseRequestContext, requestContext, runWithContext } from './context.js';
 
 const currentDirectory = dirname(fileURLToPath(import.meta.url));
@@ -125,7 +127,8 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
         prompts: { listChanged: false },
       },
       instructions:
-        'Automate an Altegio developer account and its Integrations Hub applications. Start with read tools and mode=plan. Developer Cabinet operations use the caller Altegio token. Partner actions verify application ownership. Marketplace administration, moderation decisions, publication, ranking, commissions, and special-offer management are intentionally outside this public MCP. Read altegio://integrations-hub/tool-boundaries before using restricted owner-facing surfaces. Report a bug or a missing capability of this server with feedback_submit (ids only, not user complaints).',
+        'Automate an Altegio developer account and its Integrations Hub applications. Start with read tools and mode=plan. Developer Cabinet operations use the caller Altegio token. Partner actions verify application ownership. Marketplace administration, moderation decisions, publication, ranking, commissions, and special-offer management are intentionally outside this public MCP. Read altegio://integrations-hub/tool-boundaries before using restricted owner-facing surfaces. Report a bug or a missing capability of this server with feedback_submit (ids only, not user complaints). ' +
+        VERSION_CHOICE,
     }
   );
   const specs = buildTools(config).sort((left, right) => left.name.localeCompare(right.name));
@@ -135,18 +138,19 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
     : undefined;
 
   server.setRequestHandler('tools/list', async () => ({ tools: specs.map(toTool) }));
-  server.setRequestHandler('tools/call', async (request, extra): Promise<CallToolResult> => {
-    const spec = byName.get(request.params.name);
-    if (!spec)
-      throw new ProtocolError(
-        ProtocolErrorCode.MethodNotFound,
-        `Unknown tool: ${request.params.name}`
-      );
-    const args = request.params.arguments ?? {};
-    const gate = extra.http?.req && spec.name !== FEEDBACK_TOOL ? hubGrantGate : undefined;
-    try {
-      const result = redactSecrets(
-        await runWithContext(
+  server.setRequestHandler(
+    'tools/call',
+    async (request, extra): Promise<CallToolResult | InputRequiredResult> => {
+      const spec = byName.get(request.params.name);
+      if (!spec)
+        throw new ProtocolError(
+          ProtocolErrorCode.MethodNotFound,
+          `Unknown tool: ${request.params.name}`
+        );
+      const args = request.params.arguments ?? {};
+      const gate = extra.http?.req && spec.name !== FEEDBACK_TOOL ? hubGrantGate : undefined;
+      try {
+        const outcome = await runWithContext(
           {
             ...(extra.http?.req
               ? parseRequestContext(Object.fromEntries(extra.http.req.headers))
@@ -158,35 +162,42 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
               !spec.readOnly && args.mode === 'apply' ? 'write' : 'read',
               typeof args.partner_id === 'number' ? args.partner_id : undefined
             );
-            return spec.handler(args, { correlation: callCorrelation(server, extra) });
+            const question = await confirmAppVersion(server, spec.name, args, extra);
+            if (question) return { question };
+            return {
+              done: await spec.handler(args, { correlation: callCorrelation(server, extra) }),
+            };
           }
-        )
-      );
-      return {
-        content: [
-          {
-            type: 'text',
-            text: spec.resultText ? spec.resultText(result) : JSON.stringify(result, null, 2),
-          },
-        ],
-        structuredContent:
-          result && typeof result === 'object' ? (result as Record<string, unknown>) : { result },
-      };
-    } catch (error) {
-      const result = redactSecrets(safeError(error)) as Record<string, unknown>;
-      return {
-        isError: true,
-        content: [
-          { type: 'text', text: JSON.stringify(result, null, 2) },
-          // The one moment an agent has both the reason and the details to report a defect.
-          ...(invitesFeedback(spec.name, error)
-            ? [{ type: 'text' as const, text: FEEDBACK_NUDGE }]
-            : []),
-        ],
-        structuredContent: result,
-      };
+        );
+        // Protocol 2026-07-28: the host asks the user and calls the tool again with the answer.
+        if (outcome.question) return outcome.question;
+        const result = redactSecrets(outcome.done);
+        return {
+          content: [
+            {
+              type: 'text',
+              text: spec.resultText ? spec.resultText(result) : JSON.stringify(result, null, 2),
+            },
+          ],
+          structuredContent:
+            result && typeof result === 'object' ? (result as Record<string, unknown>) : { result },
+        };
+      } catch (error) {
+        const result = redactSecrets(safeError(error)) as Record<string, unknown>;
+        return {
+          isError: true,
+          content: [
+            { type: 'text', text: JSON.stringify(result, null, 2) },
+            // The one moment an agent has both the reason and the details to report a defect.
+            ...(invitesFeedback(spec.name, error)
+              ? [{ type: 'text' as const, text: FEEDBACK_NUDGE }]
+              : []),
+          ],
+          structuredContent: result,
+        };
+      }
     }
-  });
+  );
 
   server.setRequestHandler('resources/list', async () => ({
     resources: resources.map((resource) => ({

@@ -6,6 +6,7 @@ import { IdempotencyStore } from './idempotency.js';
 import { MarketplaceError } from './errors.js';
 import { feedbackTool } from './feedback.js';
 import { buildV3Tools } from './tools-v3.js';
+import { VERSION_CHOICE } from './version-choice.js';
 import { planned, requireConfirmation } from './safety.js';
 import {
   hookSettingsMatchBody,
@@ -414,7 +415,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_create_application',
-      'Plan or create a draft Marketplace application. Creation is naturally idempotent by slug within the developer account.',
+      `Plan or create a draft Marketplace application. Creation is naturally idempotent by slug within the developer account. ${VERSION_CHOICE}`,
       z
         .object({ ...mutation, partner_id: positiveId, application: createApplicationPayload })
         .strict(),

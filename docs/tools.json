@@ -260,7 +260,7 @@
   },
   {
     "name": "integrations_hub_create_application",
-    "description": "Plan or create a draft Marketplace application. Creation is naturally idempotent by slug within the developer account.",
+    "description": "Plan or create a draft Marketplace application. Creation is naturally idempotent by slug within the developer account. Before creating an application, ask the user whether they want a v1 or a v3 application and do not choose for them. v3: new applications; access through OAuth and scopes, API v3; recommended. v1: the previous model with a partner token and system-user rights; choose it only when the application needs something v3 does not have yet, such as an SMS provider or a chat bot.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -2003,7 +2003,7 @@
   },
   {
     "name": "integrations_hub_v3_create_app",
-    "description": "Plan or create a v3 marketplace application together with its OAuth client. The new application has no scopes and no publication card, and its OAuth client secret is issued only in the Developer Hub. Requires a durable idempotency_key: a repeated apply with the same key returns the stored result instead of creating a second application.",
+    "description": "Plan or create a v3 marketplace application together with its OAuth client. The new application has no scopes and no publication card, and its OAuth client secret is issued only in the Developer Hub. Requires a durable idempotency_key: a repeated apply with the same key returns the stored result instead of creating a second application. Before creating an application, ask the user whether they want a v1 or a v3 application and do not choose for them. v3: new applications; access through OAuth and scopes, API v3; recommended. v1: the previous model with a partner token and system-user rights; choose it only when the application needs something v3 does not have yet, such as an SMS provider or a chat bot.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
