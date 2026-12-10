@@ -40,7 +40,10 @@ export class FakeClient extends MarketplaceClient {
   override async requestV3(path: string, options: V3RequestOptions): Promise<V3Response> {
     this.v3Calls.push({ path, options });
     const answer = this.v3Responses.get(`${options.method ?? 'GET'} ${path}`);
-    const resolved = typeof answer === 'function' ? (answer as () => unknown)() : answer;
+    const resolved =
+      typeof answer === 'function'
+        ? (answer as (options: V3RequestOptions) => unknown)(options)
+        : answer;
     if (resolved instanceof Error) throw resolved;
     return (resolved as V3Response | undefined) ?? { status: 200, body: {} };
   }

@@ -1,4 +1,7 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { MarketplaceError } from '../src/errors.js';
 import { buildTools, type ToolSpec } from '../src/tools.js';
 import { FakeClient, testConfig } from './helpers.js';
@@ -130,5 +133,405 @@ describe('v3 read tools', () => {
     expect(error.message).toMatch(/no Integrations Hub access/);
     expect(error.message).toMatch(/not yours/);
     expect(error.message).toMatch(/publication card/);
+  });
+});
+
+describe('v3 write tools', () => {
+  let directory: string;
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), 'hub-v3-'));
+  });
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+  const tools = (client: FakeClient): ToolSpec[] =>
+    buildTools({ ...testConfig, INTEGRATIONS_HUB_MCP_STATE_DIR: directory }, client);
+  const named = (client: FakeClient, name: string): ToolSpec =>
+    tools(client).find((item) => item.name === name)!;
+  const writes = (client: FakeClient): typeof client.v3Calls =>
+    client.v3Calls.filter((call) => (call.options.method ?? 'GET') !== 'GET');
+  const app = { title: 'Smart Reminders', description: null, capabilities: ['api', 'page'] };
+  const createInput = {
+    mode: 'apply',
+    partner_id: 3,
+    app_version: 'v3',
+    app,
+    idempotency_key: 'create-smart-1',
+  };
+
+  test.each([
+    [
+      'integrations_hub_v3_create_app',
+      createInput,
+      'POST',
+      '/developers/3/marketplace_apps',
+      undefined,
+      app,
+    ],
+    [
+      'integrations_hub_v3_update_app',
+      {
+        mode: 'apply',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        patch: { webhook_url: 'https://app.example/hooks', setup_url: null, setup_mode: 'tab' },
+      },
+      'PATCH',
+      '/developers/3/marketplace_apps/48',
+      'application/merge-patch+json',
+      { webhook_url: 'https://app.example/hooks', setup_url: null, setup_mode: 'tab' },
+    ],
+    [
+      'integrations_hub_v3_replace_app_scopes',
+      {
+        mode: 'apply',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        scopes: ['clients:read'],
+        confirmation: 'REPLACE SCOPES FOR V3 APP 48',
+      },
+      'PUT',
+      '/developers/3/marketplace_apps/48/scopes',
+      undefined,
+      { scopes: ['clients:read'] },
+    ],
+    [
+      'integrations_hub_v3_create_publication',
+      {
+        mode: 'apply',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        publication: { slug: 'smart_reminders', category_id: 4, country_ids: [1, 2] },
+      },
+      'POST',
+      '/developers/3/marketplace_apps/48/publication',
+      undefined,
+      { slug: 'smart_reminders', category_id: 4, country_ids: [1, 2] },
+    ],
+    [
+      'integrations_hub_v3_update_publication',
+      {
+        mode: 'apply',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        patch: { price: null, trial_days: 14 },
+      },
+      'PATCH',
+      '/developers/3/marketplace_apps/48/publication',
+      'application/merge-patch+json',
+      { price: null, trial_days: 14 },
+    ],
+    [
+      'integrations_hub_v3_submit_publication',
+      {
+        mode: 'apply',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        confirmation: 'SUBMIT V3 APP 48 FOR MODERATION',
+      },
+      'POST',
+      '/developers/3/marketplace_apps/48/publication/submit',
+      undefined,
+      {},
+    ],
+  ])('%s apply sends %s %s', async (name, input, method, path, contentType, body) => {
+    const client = new FakeClient();
+    const result = await named(client, name).handler(input);
+    expect(writes(client)).toHaveLength(1);
+    const [call] = writes(client);
+    expect(call!.options.method).toBe(method);
+    expect(call!.path).toBe(path);
+    expect(call!.options.contentType).toBe(contentType);
+    expect(call!.options.body).toEqual(body);
+    expect(result).toMatchObject({ ok: true, applied: true });
+    expect(client.calls).toHaveLength(0);
+  });
+
+  test.each([
+    ['integrations_hub_v3_create_app', { ...createInput, mode: 'plan' }],
+    [
+      'integrations_hub_v3_update_app',
+      { mode: 'plan', partner_id: 3, marketplace_app_id: 48, patch: { title: 'New' + ' name' } },
+    ],
+    [
+      'integrations_hub_v3_replace_app_scopes',
+      { mode: 'plan', partner_id: 3, marketplace_app_id: 48, scopes: [] },
+    ],
+    [
+      'integrations_hub_v3_create_publication',
+      { mode: 'plan', partner_id: 3, marketplace_app_id: 48, publication: { trial_days: 0 } },
+    ],
+    [
+      'integrations_hub_v3_update_publication',
+      { mode: 'plan', partner_id: 3, marketplace_app_id: 48, patch: { trial_days: 0 } },
+    ],
+    [
+      'integrations_hub_v3_submit_publication',
+      { mode: 'plan', partner_id: 3, marketplace_app_id: 48 },
+    ],
+  ])('%s plan makes no write request', async (name, input) => {
+    const client = new FakeClient();
+    const result = await named(client, name).handler(input);
+    expect(writes(client)).toHaveLength(0);
+    expect(result).toMatchObject({ ok: true, applied: false, plan: { path: expect.any(String) } });
+  });
+
+  test('replace scopes plan shows the diff and both consequences', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set('GET /developers/3/marketplace_apps/48', {
+      status: 200,
+      body: { id: 48, scopes: ['clients:read', 'appointments:read'] },
+    });
+    const result = (await named(client, 'integrations_hub_v3_replace_app_scopes').handler({
+      mode: 'plan',
+      partner_id: 3,
+      marketplace_app_id: 48,
+      scopes: ['clients:read', 'services:read'],
+    })) as Record<string, unknown>;
+    expect(result).toMatchObject({
+      current_scopes: ['clients:read', 'appointments:read'],
+      proposed_scopes: ['clients:read', 'services:read'],
+      removed: ['appointments:read'],
+      added: ['services:read'],
+    });
+    const consequences = (result.consequences as string[]).join(' ');
+    expect(consequences).toMatch(/revoked from every live installation/);
+    expect(consequences).toMatch(/pending installations/);
+    expect(consequences).toMatch(/installs the application again/);
+    expect(JSON.stringify(result.plan)).toContain('REPLACE SCOPES FOR V3 APP 48');
+  });
+
+  test.each([
+    [
+      'integrations_hub_v3_replace_app_scopes',
+      { mode: 'apply', partner_id: 3, marketplace_app_id: 48, scopes: [] },
+    ],
+    [
+      'integrations_hub_v3_submit_publication',
+      { mode: 'apply', partner_id: 3, marketplace_app_id: 48 },
+    ],
+  ])('%s apply without the exact phrase writes nothing', async (name, input) => {
+    const client = new FakeClient();
+    await expect(
+      named(client, name).handler({ ...input, confirmation: 'yes' })
+    ).rejects.toMatchObject({ status: 409 });
+    expect(writes(client)).toHaveLength(0);
+  });
+
+  test('submit plan warns that countries lock', async () => {
+    const result = await named(new FakeClient(), 'integrations_hub_v3_submit_publication').handler({
+      mode: 'plan',
+      partner_id: 3,
+      marketplace_app_id: 48,
+    });
+    expect(JSON.stringify(result)).toMatch(/country_ids/);
+    expect(JSON.stringify(result)).toContain('SUBMIT V3 APP 48 FOR MODERATION');
+  });
+
+  test('submit on an incomplete card returns the readiness sections', async () => {
+    const client = new FakeClient();
+    const sections = [
+      { code: 'details', status: 'ok', issues: [] },
+      {
+        code: 'translations',
+        status: 'blocks',
+        issues: [{ field: null, locale_id: 2, message: 'Spanish is missing' }],
+      },
+    ];
+    client.v3Responses.set(
+      'POST /developers/3/marketplace_apps/48/publication/submit',
+      new MarketplaceError('Altegio request failed (422)', 422, undefined, {
+        problem: { code: 'validation_failed', title: 'Validation failed' },
+        retryable: false,
+      })
+    );
+    client.v3Responses.set('GET /developers/3/marketplace_apps/48/publication', {
+      status: 200,
+      body: { status: 'draft', readiness: { is_ready: false, sections } },
+    });
+    const result = await named(client, 'integrations_hub_v3_submit_publication').handler({
+      mode: 'apply',
+      partner_id: 3,
+      marketplace_app_id: 48,
+      confirmation: 'SUBMIT V3 APP 48 FOR MODERATION',
+    });
+    expect(result).toMatchObject({ ok: false, submitted: false, readiness: sections });
+    expect(JSON.stringify(result)).toMatch(/Developer Hub/);
+  });
+
+  test('submit passes other failures through', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set(
+      'POST /developers/3/marketplace_apps/48/publication/submit',
+      new MarketplaceError('Altegio request failed (409)', 409, undefined, {
+        problem: { code: 'conflict' },
+      })
+    );
+    await expect(
+      named(client, 'integrations_hub_v3_submit_publication').handler({
+        mode: 'apply',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        confirmation: 'SUBMIT V3 APP 48 FOR MODERATION',
+      })
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  test('publication write tools point to the catalog metadata tool', () => {
+    const client = new FakeClient();
+    for (const name of [
+      'integrations_hub_v3_create_publication',
+      'integrations_hub_v3_update_publication',
+    ]) {
+      expect(named(client, name).description).toContain('integrations_hub_get_catalog_metadata');
+    }
+  });
+
+  test('create checks account access, then posts once and replays the stored result', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set('POST /developers/3/marketplace_apps', {
+      status: 201,
+      body: { id: 48, title: 'Smart Reminders', oauth_client: null },
+    });
+    const target = named(client, 'integrations_hub_v3_create_app');
+    const first = await target.handler(createInput);
+    expect(first).toMatchObject({
+      ok: true,
+      applied: true,
+      data: { id: 48, oauth_client: null },
+    });
+    expect(
+      client.v3Calls.map((call) => [call.options.method ?? 'GET', call.options.query])
+    ).toEqual([
+      ['GET', { limit: 1 }],
+      ['POST', undefined],
+    ]);
+    const second = await target.handler(createInput);
+    expect(second).toMatchObject({ ok: true, applied: false, idempotent: true, data: { id: 48 } });
+    expect(writes(client)).toHaveLength(1);
+    expect(client.v3Calls.at(-1)!.options.query).toEqual({ limit: 1 });
+  });
+
+  test('create with a reused key and another payload is refused before posting', async () => {
+    const client = new FakeClient();
+    const target = named(client, 'integrations_hub_v3_create_app');
+    await target.handler(createInput);
+    await expect(target.handler({ ...createInput, app: { title: 'Other app' } })).rejects.toThrow(
+      /different payload/
+    );
+    expect(writes(client)).toHaveLength(1);
+  });
+
+  test('create refused by the account check reserves nothing', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set(
+      'GET /developers/3/marketplace_apps',
+      new MarketplaceError('Altegio request failed (404)', 404, undefined, {
+        problem: { code: 'not_found' },
+      })
+    );
+    const target = named(client, 'integrations_hub_v3_create_app');
+    await expect(target.handler(createInput)).rejects.toMatchObject({ status: 404 });
+    client.v3Responses.delete('GET /developers/3/marketplace_apps');
+    await expect(target.handler(createInput)).resolves.toMatchObject({ applied: true });
+    expect(writes(client)).toHaveLength(1);
+  });
+
+  test('an interrupted create is reconciled against the list, never posted again', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set('POST /developers/3/marketplace_apps', new TypeError('fetch failed'));
+    const target = named(client, 'integrations_hub_v3_create_app');
+    await expect(target.handler(createInput)).rejects.toThrow('fetch failed');
+
+    client.v3Responses.set(
+      'GET /developers/3/marketplace_apps',
+      (options: { query?: { cursor?: string } }) =>
+        options.query?.cursor === 'page-2'
+          ? {
+              status: 200,
+              body: {
+                object: 'list',
+                data: [{ id: 49, title: 'Smart Reminders' }],
+                has_more: false,
+                next_cursor: null,
+              },
+            }
+          : {
+              status: 200,
+              body: {
+                object: 'list',
+                data: [
+                  { id: 12, title: 'Other' },
+                  { id: 48, title: 'Smart Reminders' },
+                ],
+                has_more: true,
+                next_cursor: 'page-2',
+              },
+            }
+    );
+    const result = (await target.handler(createInput)) as Record<string, unknown>;
+    expect(result).toMatchObject({ ok: false, applied: false });
+    expect((result.possible_matches as Array<{ id: number }>).map((item) => item.id)).toEqual([
+      48, 49,
+    ]);
+    expect(String(result.message)).toMatch(/new idempotency_key only if none/);
+    expect(writes(client)).toHaveLength(1);
+  });
+
+  test.each([
+    ['app_version other than v3', { ...createInput, app_version: 'v1' }],
+    ['unknown capability', { ...createInput, app: { title: 'Smart', capabilities: ['robot'] } }],
+    ['short title', { ...createInput, app: { title: 'ab' } }],
+    ['unknown app field', { ...createInput, app: { title: 'Smart', scopes: [] } }],
+    ['short idempotency key', { ...createInput, idempotency_key: 'short' }],
+  ])('create rejects %s', async (_label, input) => {
+    const client = new FakeClient();
+    await expect(named(client, 'integrations_hub_v3_create_app').handler(input)).rejects.toThrow();
+    expect(client.v3Calls).toHaveLength(0);
+  });
+
+  test.each([
+    ['setup_url over 255 characters', { setup_url: `https://a.example/${'x'.repeat(240)}` }],
+    ['plain-http webhook_url', { webhook_url: 'http://a.example/hooks' }],
+    ['setup_mode outside the enum', { setup_mode: 'popup' }],
+    ['scopes in the app patch', { scopes: [] }],
+  ])('update_app rejects %s', async (_label, patch) => {
+    const client = new FakeClient();
+    await expect(
+      named(client, 'integrations_hub_v3_update_app').handler({
+        mode: 'plan',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        patch,
+      })
+    ).rejects.toThrow();
+  });
+
+  test('replace scopes rejects duplicates', async () => {
+    await expect(
+      named(new FakeClient(), 'integrations_hub_v3_replace_app_scopes').handler({
+        mode: 'plan',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        scopes: ['clients:read', 'clients:read'],
+      })
+    ).rejects.toThrow();
+  });
+
+  test.each([
+    ['an empty card', {}],
+    ['a bad slug', { slug: 'no spaces' }],
+    ['a negative trial', { trial_days: -1 }],
+    ['an unknown monetization type', { monetization_type: 'donation' }],
+    ['an instruction over 1000 characters', { moderator_connect_instruction: 'x'.repeat(1001) }],
+  ])('create publication rejects %s', async (_label, publication) => {
+    await expect(
+      named(new FakeClient(), 'integrations_hub_v3_create_publication').handler({
+        mode: 'plan',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        publication,
+      })
+    ).rejects.toThrow();
   });
 });

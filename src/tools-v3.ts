@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import type { MarketplaceClient, V3RequestOptions, V3Response } from './client.js';
 import { MarketplaceError } from './errors.js';
-import type { IdempotencyStore } from './idempotency.js';
-import { positiveId } from './schemas.js';
-import { tool, type ToolSpec } from './tools.js';
+import { PendingIdempotencyError, type IdempotencyStore } from './idempotency.js';
+import { planned, requireConfirmation } from './safety.js';
+import { httpsUrl, mode, positiveId } from './schemas.js';
+import { bodyResult, tool, type ToolSpec } from './tools.js';
 
 export interface V3ToolDeps {
   client: MarketplaceClient;
@@ -14,6 +15,97 @@ const partnerId = positiveId.describe(
   'Developer account ID: the same partner_id the v1 tools use; sent to API v3 as developer_id'
 );
 const marketplaceAppId = positiveId.describe('V3 marketplace application ID');
+
+const capability = z
+  .enum(['api', 'page', 'calendar_extension', 'team_member_oauth'])
+  .describe('What the application does; drives Developer Hub hints only and grants no access');
+const title = z.string().min(3).max(255).describe('Application title');
+const description = z.string().nullable().describe('Application description, or null');
+const hookUrl = httpsUrl.max(255).nullable();
+
+const appCreate = z
+  .object({
+    title,
+    description: description.optional(),
+    capabilities: z.array(capability).optional().describe('Defaults to []'),
+  })
+  .strict()
+  .describe('Fields of the new application');
+
+const appPatch = z
+  .object({
+    title: title.optional(),
+    description: description.optional(),
+    capabilities: z.array(capability).optional(),
+    setup_url: hookUrl.optional().describe('HTTPS address of your setup page, or null to clear it'),
+    setup_mode: z
+      .enum(['tab', 'iframe'])
+      .optional()
+      .describe('Open setup_url in a new browser tab or in an iframe on the Settings tab'),
+    webhook_url: hookUrl
+      .optional()
+      .describe('HTTPS address that receives the installation webhooks, or null to clear it'),
+  })
+  .strict()
+  .describe('Merge patch: a field set to null is cleared, an omitted field is kept');
+
+const functionality = z.enum([
+  'campaigns',
+  'service_sendings',
+  'message_fallback',
+  'approving',
+  'returns',
+  'rfm',
+  'maps_reviews',
+  'interceptor',
+  'analytics',
+  'tasks',
+]);
+const instruction = z.string().max(1000).nullable().optional();
+
+const publicationFields = z
+  .object({
+    logo_url: z
+      .string()
+      .url()
+      .max(255)
+      .nullable()
+      .optional()
+      .describe('URL of a logo already uploaded in the Developer Hub, or null to remove it'),
+    slug: z
+      .string()
+      .regex(/^[A-Za-z0-9_]{3,200}$/)
+      .optional()
+      .describe('Unique card identifier in marketplace links: Latin letters, digits, underscore'),
+    website_url: z.string().url().max(255).nullable().optional(),
+    category_id: positiveId
+      .optional()
+      .describe('Active marketplace category id from integrations_hub_get_catalog_metadata'),
+    functionalities: z.array(functionality).optional().describe('Only for the notify category'),
+    country_ids: z
+      .array(positiveId)
+      .optional()
+      .describe(
+        'Country ids from integrations_hub_get_catalog_metadata; read-only after the card was submitted'
+      ),
+    monetization_type: z.enum(['free', 'paid', 'freemium']).optional(),
+    price: z.string().max(255).nullable().optional().describe('Price as free text on the card'),
+    trial_days: z.number().int().min(0).optional(),
+    moderator_connect_instruction: instruction.describe(
+      'For the moderator: how to connect the application'
+    ),
+    moderator_payment_instruction: instruction.describe(
+      'For the moderator: how payment for the application works'
+    ),
+  })
+  .strict();
+
+const NARROWING =
+  'Narrowing takes effect at once: removed scopes are revoked from every live installation.';
+const WIDENING =
+  'Widening deletes the pending installations and reaches a live installation only when the business installs the application again.';
+const HUB_ONLY =
+  'Card translations and the logo upload are done in the Developer Hub; this server cannot change them.';
 
 function hint(error: MarketplaceError): string | undefined {
   if (error.status === 401)
@@ -37,7 +129,7 @@ function withHint(error: unknown): unknown {
   });
 }
 
-export function buildV3Tools({ client }: V3ToolDeps): ToolSpec[] {
+export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
   const v3 = async (path: string, options: V3RequestOptions = {}): Promise<V3Response> => {
     try {
       return await client.requestV3(path, options);
@@ -47,6 +139,26 @@ export function buildV3Tools({ client }: V3ToolDeps): ToolSpec[] {
   };
   const appPath = (partner: number, app: number): string =>
     `/developers/${partner}/marketplace_apps/${app}`;
+
+  const appsWithTitle = async (
+    partner: number,
+    wanted: string
+  ): Promise<Array<Record<string, unknown>>> => {
+    const matches: Array<Record<string, unknown>> = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 100; page += 1) {
+      const { body } = await v3(`/developers/${partner}/marketplace_apps`, {
+        query: { limit: 100, cursor },
+      });
+      const list = body as { data?: unknown; has_more?: boolean; next_cursor?: string | null };
+      for (const item of Array.isArray(list.data) ? list.data : []) {
+        if ((item as Record<string, unknown>).title === wanted) matches.push(item);
+      }
+      if (!list.has_more || !list.next_cursor) break;
+      cursor = list.next_cursor;
+    }
+    return matches;
+  };
 
   return [
     tool(
@@ -91,6 +203,231 @@ export function buildV3Tools({ client }: V3ToolDeps): ToolSpec[] {
       { readOnly: true },
       async ({ partner_id, marketplace_app_id }) =>
         (await v3(`${appPath(partner_id, marketplace_app_id)}/publication`)).body
+    ),
+    tool(
+      'integrations_hub_v3_create_app',
+      'Plan or create a v3 marketplace application together with its OAuth client. The new application has no scopes and no publication card, and its OAuth client secret is issued only in the Developer Hub. Requires a durable idempotency_key: a repeated apply with the same key returns the stored result instead of creating a second application.',
+      z
+        .object({
+          mode,
+          partner_id: partnerId,
+          app_version: z
+            .literal('v3')
+            .describe('The version the user chose when asked v1 or v3; this tool creates v3 only'),
+          app: appCreate,
+          idempotency_key: z
+            .string()
+            .min(8)
+            .max(128)
+            .describe('Unique key for this creation; reuse it only to retry the same creation'),
+        })
+        .strict(),
+      {},
+      async ({ mode: applyMode, partner_id, app, idempotency_key }) => {
+        const operation = 'v3_create_app';
+        const path = `/developers/${partner_id}/marketplace_apps`;
+        if (applyMode === 'plan') return planned({ operation, method: 'POST', path, body: app });
+        const key = `${operation}:${idempotency_key}`;
+        const fingerprint = idempotency.fingerprint({ partner_id, app });
+        return idempotency.withLock(key, async () => {
+          // A stored result is private to the account: prove the caller still belongs to it.
+          await v3(path, { query: { limit: 1 } });
+          try {
+            const previous = await idempotency.get(key, fingerprint);
+            if (previous !== undefined)
+              return { ok: true, applied: false, idempotent: true, operation, data: previous };
+            await idempotency.reserve(key, fingerprint);
+          } catch (error) {
+            if (!(error instanceof PendingIdempotencyError)) throw error;
+            return {
+              ok: false,
+              applied: false,
+              operation,
+              outcome_unknown: true,
+              possible_matches: await appsWithTitle(partner_id, app.title),
+              message:
+                'An earlier create with this idempotency_key never recorded its outcome, so it may have created the application. Check possible_matches (applications of this account with the same title); use a new idempotency_key only if none is the wanted app.',
+            };
+          }
+          const created = await v3(path, { method: 'POST', body: app });
+          await idempotency.put(key, fingerprint, created.body);
+          return bodyResult(operation, created.body);
+        });
+      }
+    ),
+    tool(
+      'integrations_hub_v3_update_app',
+      'Plan or change a v3 marketplace application with a merge patch: title, description, capabilities, setup page, setup mode and webhook address. A field set to null is cleared; an omitted field is kept. Scopes change only through integrations_hub_v3_replace_app_scopes.',
+      z
+        .object({
+          mode,
+          partner_id: partnerId,
+          marketplace_app_id: marketplaceAppId,
+          patch: appPatch,
+        })
+        .strict(),
+      {},
+      async ({ mode: applyMode, partner_id, marketplace_app_id, patch }) => {
+        const operation = 'v3_update_app';
+        const path = appPath(partner_id, marketplace_app_id);
+        if (applyMode === 'plan') return planned({ operation, method: 'PATCH', path, body: patch });
+        const updated = await v3(path, {
+          method: 'PATCH',
+          body: patch,
+          contentType: 'application/merge-patch+json',
+        });
+        return bodyResult(operation, updated.body);
+      }
+    ),
+    tool(
+      'integrations_hub_v3_replace_app_scopes',
+      `Plan or replace the full set of scopes a v3 application requests at installation; [] means no API access. Plan shows the current and the new set. ${NARROWING} ${WIDENING} Scope codes come from integrations_hub_v3_get_scope_catalog. Apply requires the exact confirmation phrase shown by plan.`,
+      z
+        .object({
+          mode,
+          partner_id: partnerId,
+          marketplace_app_id: marketplaceAppId,
+          scopes: z
+            .array(z.string().min(1))
+            .refine((items) => new Set(items).size === items.length, {
+              message: 'Scopes must be unique',
+            })
+            .describe('The complete new set of scope codes'),
+          confirmation: z
+            .string()
+            .optional()
+            .describe('Exact phrase shown by plan mode and required by apply mode'),
+        })
+        .strict(),
+      { destructive: true },
+      async ({ mode: applyMode, partner_id, marketplace_app_id, scopes, confirmation }) => {
+        const operation = 'v3_replace_app_scopes';
+        const path = `${appPath(partner_id, marketplace_app_id)}/scopes`;
+        const phrase = `REPLACE SCOPES FOR V3 APP ${marketplace_app_id}`;
+        if (applyMode === 'plan') {
+          const { body } = await v3(appPath(partner_id, marketplace_app_id));
+          const current = (body as { scopes?: unknown }).scopes;
+          const currentScopes = Array.isArray(current) ? (current as string[]) : [];
+          return {
+            ...planned({
+              operation,
+              method: 'PUT',
+              path,
+              body: { scopes },
+              warning: `Full replacement. Apply requires: ${phrase}`,
+            }),
+            current_scopes: currentScopes,
+            proposed_scopes: scopes,
+            removed: currentScopes.filter((scope) => !scopes.includes(scope)),
+            added: scopes.filter((scope) => !currentScopes.includes(scope)),
+            consequences: [NARROWING, WIDENING],
+          };
+        }
+        requireConfirmation(confirmation, phrase);
+        const replaced = await v3(path, { method: 'PUT', body: { scopes } });
+        return bodyResult(operation, replaced.body);
+      }
+    ),
+    tool(
+      'integrations_hub_v3_create_publication',
+      `Plan or create the marketplace card of a v3 application with its first section (at least one field). Category and country ids come from integrations_hub_get_catalog_metadata. ${HUB_ONLY} logo_url accepts only the address of a logo already uploaded there.`,
+      z
+        .object({
+          mode,
+          partner_id: partnerId,
+          marketplace_app_id: marketplaceAppId,
+          publication: publicationFields
+            .refine((fields) => Object.keys(fields).length > 0, {
+              message: 'Send at least one field of the card',
+            })
+            .describe('First saved section of the card'),
+        })
+        .strict(),
+      {},
+      async ({ mode: applyMode, partner_id, marketplace_app_id, publication }) => {
+        const operation = 'v3_create_publication';
+        const path = `${appPath(partner_id, marketplace_app_id)}/publication`;
+        if (applyMode === 'plan')
+          return planned({ operation, method: 'POST', path, body: publication });
+        const created = await v3(path, { method: 'POST', body: publication });
+        return bodyResult(operation, created.body);
+      }
+    ),
+    tool(
+      'integrations_hub_v3_update_publication',
+      `Plan or change the marketplace card of a v3 application with a merge patch; a field set to null is cleared. Category and country ids come from integrations_hub_get_catalog_metadata; country_ids cannot change after the card was submitted. ${HUB_ONLY}`,
+      z
+        .object({
+          mode,
+          partner_id: partnerId,
+          marketplace_app_id: marketplaceAppId,
+          patch: publicationFields.describe('Merge patch of the card'),
+        })
+        .strict(),
+      {},
+      async ({ mode: applyMode, partner_id, marketplace_app_id, patch }) => {
+        const operation = 'v3_update_publication';
+        const path = `${appPath(partner_id, marketplace_app_id)}/publication`;
+        if (applyMode === 'plan') return planned({ operation, method: 'PATCH', path, body: patch });
+        const updated = await v3(path, {
+          method: 'PATCH',
+          body: patch,
+          contentType: 'application/merge-patch+json',
+        });
+        return bodyResult(operation, updated.body);
+      }
+    ),
+    tool(
+      'integrations_hub_v3_submit_publication',
+      'Plan or submit the marketplace card of a v3 application for moderation. After submission country_ids can no longer change. When the card is incomplete the result lists the readiness sections with the issues to fix. Apply requires the exact confirmation phrase shown by plan.',
+      z
+        .object({
+          mode,
+          partner_id: partnerId,
+          marketplace_app_id: marketplaceAppId,
+          confirmation: z
+            .string()
+            .optional()
+            .describe('Exact phrase shown by plan mode and required by apply mode'),
+        })
+        .strict(),
+      {},
+      async ({ mode: applyMode, partner_id, marketplace_app_id, confirmation }) => {
+        const operation = 'v3_submit_publication';
+        const publicationPath = `${appPath(partner_id, marketplace_app_id)}/publication`;
+        const path = `${publicationPath}/submit`;
+        const phrase = `SUBMIT V3 APP ${marketplace_app_id} FOR MODERATION`;
+        if (applyMode === 'plan')
+          return planned({
+            operation,
+            method: 'POST',
+            path,
+            body: {},
+            warning: `After submission country_ids can no longer change. Apply requires: ${phrase}`,
+          });
+        requireConfirmation(confirmation, phrase);
+        try {
+          const submitted = await v3(path, { method: 'POST', body: {} });
+          return bodyResult(operation, submitted.body);
+        } catch (error) {
+          if (
+            !(error instanceof MarketplaceError) ||
+            error.status !== 422 ||
+            error.problem?.code !== 'validation_failed'
+          )
+            throw error;
+          const { body } = await v3(publicationPath);
+          return {
+            ok: false,
+            applied: false,
+            submitted: false,
+            operation,
+            readiness: (body as { readiness?: { sections?: unknown } }).readiness?.sections,
+            problem: error.problem,
+            message: `The card is not ready for moderation: fix the sections whose status is fix or blocks. ${HUB_ONLY}`,
+          };
+        }
+      }
     ),
   ];
 }
