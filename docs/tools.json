@@ -13,7 +13,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200,
-          "description": "One line, e.g. \"list_installations ignores status\"."
+          "description": "One line, e.g. \"list_applications ignores status\"."
         },
         "goal": {
           "type": "string",

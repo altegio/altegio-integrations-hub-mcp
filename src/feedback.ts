@@ -192,7 +192,7 @@ export const feedbackLog = {
 const feedbackInput = z
   .object({
     kind: z.enum(['bug', 'feature_request']),
-    summary: text('summary').describe('One line, e.g. "list_installations ignores status".'),
+    summary: text('summary').describe('One line, e.g. "list_applications ignores status".'),
     goal: text('goal').describe('What the user wanted and what you tried.'),
     tool: z
       .string()

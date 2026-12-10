@@ -26,7 +26,7 @@ PUT    /api/v1/marketplace/developers/companies/{partnerId}
 DELETE /api/v1/marketplace/developers/companies/{partnerId}
 ```
 
-Create fields: `title`, `description`, `name`, `phone`, `email`, `website_url`; `legal_type` defaults to `llc`. Bind an existing partner system in the Developer Cabinet UI. Update additionally accepts `country_id`, `company_name`, `reg_number`, `privacy_policy_url` but still reads the complete base fields. Sources: `CreatePartnerDto.php`, `UpdatePartnerDto.php`.
+Create fields: `title`, `description`, `name`, `phone`, `email`, `website_url`; `legal_type` defaults to `llc`. Update additionally accepts `country_id`, `company_name`, `reg_number`, `privacy_policy_url` but still reads the complete base fields. Sources: `CreatePartnerDto.php`, `UpdatePartnerDto.php`.
 
 Current Biz.ERP normalizes a bare domain in `website_url` and `privacy_policy_url` by prepending `https://`; it also accepts an explicit URL scheme. The MCP deliberately requires an explicit HTTPS URL so an automated caller cannot accidentally select an insecure or ambiguous destination.
 

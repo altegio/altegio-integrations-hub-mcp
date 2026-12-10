@@ -56,7 +56,7 @@ Prompt: `integrations_hub_safe_draft_rollout`.
 
 Every Altegio mutation takes `mode: plan | apply`. Plan mode sends no write request. Deleting a developer account, updating an application, submitting for moderation and replacing entity frames require exact confirmation. Application creation checks the slug in the caller’s account before writing.
 
-Bind an existing partner system in the Developer Cabinet UI. The server recursively redacts credentials from tool results, including tokens nested in developer account metadata.
+The server recursively redacts credentials from tool results, including tokens nested in developer account metadata.
 
 ## Configuration
 

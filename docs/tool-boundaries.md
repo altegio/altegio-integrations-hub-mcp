@@ -7,9 +7,9 @@
 | Public application reviews                                                                 | No credentials                              | Paginated review listing                                                                                                  |
 | Local server log                                                                           | Caller or session used for rate limiting    | Masked agent feedback                                                                                                     |
 
-The HTTP proxy forwards the authenticated caller’s `X-Altegio-User-Token`. A local stdio process can read `ALTEGIO_USER_TOKEN`. The server reads its general bearer credential from `ALTEGIO_PARTNER_TOKEN`. Bind an existing partner system in the Developer Cabinet UI.
+The HTTP proxy forwards the authenticated caller’s `X-Altegio-User-Token`. A local stdio process can read `ALTEGIO_USER_TOKEN`. The server reads its general bearer credential from `ALTEGIO_PARTNER_TOKEN`.
 
-Account and application lists reflect the current caller’s access. For operations on an individual application, the server looks it up in the selected account’s application list. Application creation checks that list for an existing slug before writing.
+Account and application lists reflect the current caller’s access. For Developer Cabinet operations on an individual application, the server looks it up in the selected account’s application list. Application creation checks that list for an existing slug before writing. `integrations_hub_list_reviews` reads public reviews by application ID without credentials or an ownership check.
 
 Every Altegio mutation takes `mode`. Use `plan` to inspect the request before sending it with `apply`. Four operations require an exact confirmation on apply:
 

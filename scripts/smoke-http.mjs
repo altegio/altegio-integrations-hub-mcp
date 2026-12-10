@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 const url = process.argv[2];
 assert.ok(url, 'usage: node scripts/smoke-http.mjs MCP_URL');
@@ -47,8 +48,13 @@ try {
   await notification.arrayBuffer();
   assert.equal(notification.status, 202);
   const result = await rpc('tools/list', {});
-  assert.ok(result.tools.some(({ name }) => name === 'integrations_hub_list_applications'));
-  assert.ok(!result.tools.some(({ name }) => /backoffice|moderate_application/.test(name)));
+  const catalog = JSON.parse(
+    await readFile(new URL('../docs/tools.json', import.meta.url), 'utf8')
+  );
+  assert.deepEqual(
+    result.tools.map(({ name }) => name).sort(),
+    catalog.map(({ name }) => name).sort()
+  );
   const { resources } = await rpc('resources/list', {});
   assert.equal(resources.length, 4);
   for (const resource of resources) {

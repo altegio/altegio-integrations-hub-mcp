@@ -23,7 +23,7 @@ Access paths, infrastructure addresses, credentials and operational evidence bel
 
 ## Earlier versions
 
-The server no longer reads the financial records that earlier versions wrote under the old state directory.
+The server no longer reads the financial records that earlier versions wrote under the old state directory. Keep that volume mounted and intact until a rollback to an earlier image is ruled out: an earlier image started on an empty volume treats an already reserved payment or refund as new.
 
 ## Source distribution and publication
 
