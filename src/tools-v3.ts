@@ -141,10 +141,13 @@ export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
   const appPath = (partner: number, app: number): string =>
     `/developers/${partner}/marketplace_apps/${app}`;
 
+  /** Reads at most 100 pages; the API lists oldest first, so a recent app may be past them. */
   const appsWithTitle = async (
     partner: number,
     wanted: string
-  ): Promise<Array<Record<string, unknown>>> => {
+  ): Promise<{ matches: Array<Record<string, unknown>>; complete: boolean }> => {
+    // The API stores the title trimmed.
+    const title = wanted.trim();
     const matches: Array<Record<string, unknown>> = [];
     let cursor: string | undefined;
     for (let page = 0; page < 100; page += 1) {
@@ -153,12 +156,12 @@ export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
       });
       const list = body as { data?: unknown; has_more?: boolean; next_cursor?: string | null };
       for (const item of Array.isArray(list.data) ? list.data : []) {
-        if ((item as Record<string, unknown>).title === wanted) matches.push(item);
+        if ((item as Record<string, unknown>).title === title) matches.push(item);
       }
-      if (!list.has_more || !list.next_cursor) break;
+      if (!list.has_more || !list.next_cursor) return { matches, complete: true };
       cursor = list.next_cursor;
     }
-    return matches;
+    return { matches, complete: false };
   };
 
   return [
@@ -240,14 +243,17 @@ export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
             await idempotency.reserve(key, fingerprint);
           } catch (error) {
             if (!(error instanceof PendingIdempotencyError)) throw error;
+            const search = await appsWithTitle(partner_id, app.title);
             return {
               ok: false,
               applied: false,
               operation,
               outcome_unknown: true,
-              possible_matches: await appsWithTitle(partner_id, app.title),
-              message:
-                'An earlier create with this idempotency_key never recorded its outcome, so it may have created the application. Check possible_matches (applications of this account with the same title); use a new idempotency_key only if none is the wanted app.',
+              possible_matches: search.matches,
+              search_complete: search.complete,
+              message: search.complete
+                ? 'An earlier create with this idempotency_key never recorded its outcome, so it may have created the application. Check possible_matches (applications of this account with the same title); use a new idempotency_key only if none is the wanted app.'
+                : 'An earlier create with this idempotency_key never recorded its outcome, so it may have created the application. This account has more applications than the search reads (10,000), so possible_matches may miss it: check the newest applications in the Developer Hub before creating it again.',
             };
           }
           const created = await v3(path, { method: 'POST', body: app });

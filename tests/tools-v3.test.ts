@@ -479,6 +479,42 @@ describe('v3 write tools', () => {
     expect(writes(client)).toHaveLength(1);
   });
 
+  test('an interrupted create finds the app whose title the API trimmed', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set('POST /developers/3/marketplace_apps', new TypeError('fetch failed'));
+    const target = named(client, 'integrations_hub_v3_create_app');
+    const padded = { ...createInput, app: { title: '  Smart Reminders ' } };
+    await expect(target.handler(padded)).rejects.toThrow('fetch failed');
+    client.v3Responses.set('GET /developers/3/marketplace_apps', {
+      status: 200,
+      body: {
+        object: 'list',
+        data: [{ id: 48, title: 'Smart Reminders' }],
+        has_more: false,
+        next_cursor: null,
+      },
+    });
+    const result = (await target.handler(padded)) as Record<string, unknown>;
+    expect((result.possible_matches as Array<{ id: number }>).map((item) => item.id)).toEqual([48]);
+  });
+
+  test('an interrupted create in an account too large to search does not advise a new key', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set('POST /developers/3/marketplace_apps', new TypeError('fetch failed'));
+    const target = named(client, 'integrations_hub_v3_create_app');
+    await expect(target.handler(createInput)).rejects.toThrow('fetch failed');
+    let page = 0;
+    client.v3Responses.set('GET /developers/3/marketplace_apps', () => ({
+      status: 200,
+      body: { object: 'list', data: [], has_more: true, next_cursor: `page-${(page += 1)}` },
+    }));
+    const result = (await target.handler(createInput)) as Record<string, unknown>;
+    expect(result).toMatchObject({ ok: false, applied: false, search_complete: false });
+    expect(String(result.message)).not.toMatch(/new idempotency_key only if none/);
+    expect(String(result.message)).toMatch(/Developer Hub/);
+    expect(writes(client)).toHaveLength(1);
+  });
+
   test.each([
     ['app_version other than v3', { ...createInput, app_version: 'v1' }],
     ['unknown capability', { ...createInput, app: { title: 'Smart', capabilities: ['robot'] } }],
