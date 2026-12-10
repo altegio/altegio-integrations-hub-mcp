@@ -8,7 +8,6 @@ import {
   type Tool,
   type ServerContext,
   type CallToolResult,
-  type InputRequiredResult,
 } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Config } from './config.js';
@@ -138,66 +137,58 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
     : undefined;
 
   server.setRequestHandler('tools/list', async () => ({ tools: specs.map(toTool) }));
-  server.setRequestHandler(
-    'tools/call',
-    async (request, extra): Promise<CallToolResult | InputRequiredResult> => {
-      const spec = byName.get(request.params.name);
-      if (!spec)
-        throw new ProtocolError(
-          ProtocolErrorCode.MethodNotFound,
-          `Unknown tool: ${request.params.name}`
-        );
-      const args = request.params.arguments ?? {};
-      const gate = extra.http?.req && spec.name !== FEEDBACK_TOOL ? hubGrantGate : undefined;
-      try {
-        const outcome = await runWithContext(
+  server.setRequestHandler('tools/call', async (request, extra): Promise<CallToolResult> => {
+    const spec = byName.get(request.params.name);
+    if (!spec)
+      throw new ProtocolError(
+        ProtocolErrorCode.MethodNotFound,
+        `Unknown tool: ${request.params.name}`
+      );
+    const args = request.params.arguments ?? {};
+    const gate = extra.http?.req && spec.name !== FEEDBACK_TOOL ? hubGrantGate : undefined;
+    try {
+      const done = await runWithContext(
+        {
+          ...(extra.http?.req
+            ? parseRequestContext(Object.fromEntries(extra.http.req.headers))
+            : requestContext()),
+          signal: extra.mcpReq.signal,
+        },
+        async () => {
+          await gate?.assert(
+            !spec.readOnly && args.mode === 'apply' ? 'write' : 'read',
+            typeof args.partner_id === 'number' ? args.partner_id : undefined
+          );
+          await confirmAppVersion(server, spec.name, args, extra);
+          return spec.handler(args, { correlation: callCorrelation(server, extra) });
+        }
+      );
+      const result = redactSecrets(done);
+      return {
+        content: [
           {
-            ...(extra.http?.req
-              ? parseRequestContext(Object.fromEntries(extra.http.req.headers))
-              : requestContext()),
-            signal: extra.mcpReq.signal,
+            type: 'text',
+            text: spec.resultText ? spec.resultText(result) : JSON.stringify(result, null, 2),
           },
-          async () => {
-            await gate?.assert(
-              !spec.readOnly && args.mode === 'apply' ? 'write' : 'read',
-              typeof args.partner_id === 'number' ? args.partner_id : undefined
-            );
-            const question = await confirmAppVersion(server, spec.name, args, extra);
-            if (question) return { question };
-            return {
-              done: await spec.handler(args, { correlation: callCorrelation(server, extra) }),
-            };
-          }
-        );
-        // Protocol 2026-07-28: the host asks the user and calls the tool again with the answer.
-        if (outcome.question) return outcome.question;
-        const result = redactSecrets(outcome.done);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: spec.resultText ? spec.resultText(result) : JSON.stringify(result, null, 2),
-            },
-          ],
-          structuredContent:
-            result && typeof result === 'object' ? (result as Record<string, unknown>) : { result },
-        };
-      } catch (error) {
-        const result = redactSecrets(safeError(error)) as Record<string, unknown>;
-        return {
-          isError: true,
-          content: [
-            { type: 'text', text: JSON.stringify(result, null, 2) },
-            // The one moment an agent has both the reason and the details to report a defect.
-            ...(invitesFeedback(spec.name, error)
-              ? [{ type: 'text' as const, text: FEEDBACK_NUDGE }]
-              : []),
-          ],
-          structuredContent: result,
-        };
-      }
+        ],
+        structuredContent:
+          result && typeof result === 'object' ? (result as Record<string, unknown>) : { result },
+      };
+    } catch (error) {
+      const result = redactSecrets(safeError(error)) as Record<string, unknown>;
+      return {
+        isError: true,
+        content: [
+          { type: 'text', text: JSON.stringify(result, null, 2) },
+          // The one moment an agent has both the reason and the details to report a defect.
+          ...(invitesFeedback(spec.name, error)
+            ? [{ type: 'text' as const, text: FEEDBACK_NUDGE }]
+            : []),
+        ],
+        structuredContent: result,
+      };
     }
-  );
+  });
 
   server.setRequestHandler('resources/list', async () => ({
     resources: resources.map((resource) => ({

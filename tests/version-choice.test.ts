@@ -4,8 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import { StreamableHTTPClientTransport, type ElicitResult } from '@modelcontextprotocol/client';
-import { createMcpHandler } from '@modelcontextprotocol/server';
+import { type ElicitResult } from '@modelcontextprotocol/client';
 import { createServer } from '../src/server.js';
 import { buildTools } from '../src/tools.js';
 import { FakeClient, testConfig } from './helpers.js';
@@ -77,7 +76,6 @@ describe('version choice before creating an application', () => {
   async function connect(options: {
     answer?: ElicitResult | Error;
     elicitation?: boolean;
-    modern?: boolean;
   }): Promise<{ client: Client; close: () => Promise<void> }> {
     const config = {
       ...testConfig,
@@ -88,7 +86,6 @@ describe('version choice before creating an application', () => {
       { name: 'version-choice', version: '1' },
       {
         capabilities: options.elicitation === false ? {} : { elicitation: { form: {} } },
-        ...(options.modern ? { versionNegotiation: { mode: { pin: '2026-07-28' } } } : {}),
       }
     );
     if (options.elicitation !== false)
@@ -97,22 +94,6 @@ describe('version choice before creating an application', () => {
         if (options.answer instanceof Error) throw options.answer;
         return options.answer ?? { action: 'cancel' };
       });
-    if (options.modern) {
-      // Protocol 2026-07-28 is served only through the SDK's HTTP entry.
-      const handler = createMcpHandler(() => createServer(config), { legacy: 'reject' });
-      await client.connect(
-        new StreamableHTTPClientTransport(new URL('http://mcp.test/mcp'), {
-          fetch: (url, init): Promise<Response> => handler.fetch(new Request(url, init)),
-        })
-      );
-      return {
-        client,
-        close: async (): Promise<void> => {
-          await client.close();
-          await handler.close();
-        },
-      };
-    }
     const server = createServer(config);
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
@@ -273,27 +254,6 @@ describe('version choice before creating an application', () => {
         expect(asked).toHaveLength(1);
         expect(result.isError).toBe(true);
         expect(writes).toEqual([]);
-      } finally {
-        await close();
-      }
-    }
-  );
-
-  test.each([
-    ['v3', false],
-    ['v1', true],
-  ] as const)(
-    'protocol 2026-07-28 round trip: answer %s on v3 create, refused=%s',
-    async (version, refused) => {
-      const { client, close } = await connect({
-        modern: true,
-        answer: { action: 'accept', content: { app_version: version } },
-      });
-      try {
-        const result = await callText(client, V3, argsFor(V3, 'apply'));
-        expect(asked).toHaveLength(1);
-        expect(result.isError).toBe(refused);
-        expect(writes).toHaveLength(refused ? 0 : 1);
       } finally {
         await close();
       }
