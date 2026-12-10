@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add ten tools for v3 applications on the Integrations Hub API v3, a v3 request lane with `problem+json` errors, and an optional partner token for v3-only stdio use.
+- Ask the user for the application version before either create tool applies; the v1 tools keep their schemas and behaviour.
+- Optionally check on every HTTP tool call that the caller's token carries Integrations Hub access (`INTEGRATIONS_HUB_REQUIRE_HUB_GRANT`).
 - Move to Node.js 26 LTS (also tested on Node.js 24), npm 12, TypeScript 6, ESLint 10 and Vitest 5.
 - Migrate to the split MCP SDK v2 packages while retaining the existing protocol flow.
 - Revalidate ownership before replaying payments and durably reserve payment/refund operations before sending writes.
