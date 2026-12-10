@@ -1,26 +1,31 @@
 import { describe, expect, test } from 'vitest';
-import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import { buildTools } from '../src/tools.js';
 import { FakeClient, testConfig } from './helpers.js';
 
 describe('tool contracts', () => {
-  test('tool names are unique and surface is broad', () => {
-    const tools = buildTools(testConfig, new FakeClient());
-    expect(new Set(tools.map((item) => item.name)).size).toBe(tools.length);
-    expect(tools).toHaveLength(36);
-    expect(tools.map((item) => item.name)).toEqual(
-      expect.arrayContaining([
-        'integrations_hub_create_application',
-        'integrations_hub_activate_installation',
-        'integrations_hub_record_payment',
-        'integrations_hub_get_statistics',
-        'integrations_hub_replace_entity_frames',
-        'integrations_hub_get_location_webhooks',
-        'integrations_hub_change_location_webhooks',
-      ])
-    );
-    expect(tools.every((item) => !item.name.includes('backoffice'))).toBe(true);
+  test('lists exactly the supported tools', () => {
+    const names = buildTools(testConfig, new FakeClient()).map((tool) => tool.name);
+    expect(names.sort()).toEqual([
+      'feedback_submit',
+      'integrations_hub_create_application',
+      'integrations_hub_create_developer_account',
+      'integrations_hub_delete_developer_account',
+      'integrations_hub_get_application',
+      'integrations_hub_get_catalog_metadata',
+      'integrations_hub_get_conversion_statistics',
+      'integrations_hub_get_statistics',
+      'integrations_hub_list_applications',
+      'integrations_hub_list_available_rights',
+      'integrations_hub_list_developer_accounts',
+      'integrations_hub_list_entity_frames',
+      'integrations_hub_list_reviews',
+      'integrations_hub_replace_entity_frames',
+      'integrations_hub_save_moderation_instructions',
+      'integrations_hub_submit_for_moderation',
+      'integrations_hub_update_application',
+      'integrations_hub_update_developer_account',
+    ]);
   });
 
   test('plan mode performs no write', async () => {
@@ -207,22 +212,17 @@ describe('tool contracts', () => {
     });
   });
 
-  test('partner activation uses normalized location input and legacy wire field', async () => {
+  test('refuses moderation submission without confirmation or current ownership', async () => {
     const client = new FakeClient();
     const target = buildTools(testConfig, client).find(
-      (item) => item.name === 'integrations_hub_activate_installation'
+      (item) => item.name === 'integrations_hub_submit_for_moderation'
     )!;
-    await target.handler({
-      mode: 'apply',
-      partner_id: 3,
-      application_id: 7,
-      location_id: 55,
-      settings: { webhook_urls: ['https://example.com/hook'], channels: [] },
-      confirmation: 'ACTIVATE APPLICATION 7 AT LOCATION 55',
-    });
-    const write = client.calls.find((call) => call.path === '/marketplace/partner/callback');
-    expect(write?.options.body).toMatchObject({ salon_id: 55, application_id: 7 });
-    expect(write?.options.partnerToken).toBe('owned-partner-token');
+    const input = { mode: 'apply', partner_id: 3, application_id: 7 };
+    const confirmation = 'SUBMIT APPLICATION 7 FOR MODERATION';
+    await expect(target.handler(input)).rejects.toThrow(confirmation);
+    client.applications = [];
+    await expect(target.handler({ ...input, confirmation })).rejects.toMatchObject({ status: 403 });
+    expect(client.calls).toHaveLength(0);
   });
 
   test('entity frame replacement rejects duplicate slugs', async () => {
@@ -262,7 +262,6 @@ describe('tool contracts', () => {
     const tools = buildTools(testConfig, new FakeClient());
     const list = tools.find((item) => item.name === 'integrations_hub_list_entity_frames')!;
     const replace = tools.find((item) => item.name === 'integrations_hub_replace_entity_frames')!;
-    const toggle = tools.find((item) => item.name === 'integrations_hub_toggle_sidebar_highlight')!;
     const listInput = z.toJSONSchema(list.schema);
     const replaceInput = z.toJSONSchema(replace.schema);
     const listOutput = z.toJSONSchema(list.outputSchema!);
@@ -278,7 +277,6 @@ describe('tool contracts', () => {
     });
     expect(replace.destructive).toBe(true);
     expect(replace.outputSchema).toBeDefined();
-    expect(toggle.outputSchema).toBeDefined();
   });
 
   test('entity frame replacement reads declarations back after applying', async () => {
@@ -306,130 +304,5 @@ describe('tool contracts', () => {
         existing_installations_updated: false,
       },
     });
-  });
-
-  test('sidebar frame installation reports its effective result as unverified', async () => {
-    const client = new FakeClient();
-    const target = buildTools(testConfig, client).find(
-      (item) => item.name === 'integrations_hub_install_sidebar_frame'
-    )!;
-    const result = await target.handler({
-      mode: 'apply',
-      partner_id: 3,
-      application_id: 7,
-      location_id: 55,
-      type: 'chat',
-      url: 'https://example.com/chat',
-      confirmation: 'INSTALL chat FRAME FOR APPLICATION 7 AT LOCATION 55',
-    });
-
-    expect(client.calls.map((call) => call.path)).toEqual(
-      expect.arrayContaining([
-        '/marketplace/application/install_frame',
-        '/marketplace/salon/55/application/7',
-      ])
-    );
-    expect(result).toMatchObject({
-      verification: { effective_sidebar_frame_verified: false, outcome: 'unverified' },
-    });
-    expect(target.destructive).toBe(true);
-    expect(target.outputSchema).toBeDefined();
-  });
-
-  test('sidebar frame removal requires an explicit remove confirmation', async () => {
-    const client = new FakeClient();
-    const target = buildTools(testConfig, client).find(
-      (item) => item.name === 'integrations_hub_install_sidebar_frame'
-    )!;
-    const input = {
-      mode: 'apply' as const,
-      partner_id: 3,
-      application_id: 7,
-      location_id: 55,
-      type: 'chat' as const,
-      url: null,
-    };
-
-    await expect(
-      target.handler({
-        ...input,
-        confirmation: 'INSTALL chat FRAME FOR APPLICATION 7 AT LOCATION 55',
-      })
-    ).rejects.toThrow('REMOVE chat FRAME FOR APPLICATION 7 AT LOCATION 55');
-    expect(client.calls).toHaveLength(0);
-
-    await target.handler({
-      ...input,
-      confirmation: 'REMOVE chat FRAME FOR APPLICATION 7 AT LOCATION 55',
-    });
-    expect(
-      client.calls.find((call) => call.path === '/marketplace/application/install_frame')
-    ).toMatchObject({ options: { body: { type: 'chat', url: null } } });
-  });
-
-  test('payment-link request includes the required tariff option', async () => {
-    const client = new FakeClient();
-    const target = buildTools(testConfig, client).find(
-      (item) => item.name === 'integrations_hub_get_payment_link'
-    )!;
-    await target.handler({
-      partner_id: 3,
-      application_id: 7,
-      location_id: 55,
-      tariff_option_id: 9,
-      discount: 15,
-    });
-    expect(client.calls.at(-1)).toMatchObject({
-      path: '/marketplace/application/payment_link',
-      options: {
-        query: { salon_id: 55, application_id: 7, tariff_option_id: 9, discount: 15 },
-      },
-    });
-  });
-
-  test('lifecycle validation uses the owned developer-account token', async () => {
-    const target = buildTools(testConfig, new FakeClient()).find(
-      (item) => item.name === 'integrations_hub_validate_lifecycle_callback'
-    )!;
-    await expect(
-      target.handler({
-        partner_id: 3,
-        payload: {
-          salon_id: 55,
-          application_id: 7,
-          event: 'uninstall',
-          partner_token: 'owned-partner-token',
-        },
-      })
-    ).resolves.toMatchObject({ valid: true, token_valid: true });
-  });
-
-  test('payment lifecycle validation checks the documented HMAC payload', async () => {
-    const target = buildTools(testConfig, new FakeClient()).find(
-      (item) => item.name === 'integrations_hub_validate_lifecycle_callback'
-    )!;
-    const sign = createHmac('sha256', 'owned-partner-token')
-      .update('salon_id=55&amount=100&discount=5')
-      .digest('hex');
-    await expect(
-      target.handler({
-        partner_id: 3,
-        payload: {
-          salon_id: 55,
-          application_id: 7,
-          event: 'payment',
-          partner_token: 'owned-partner-token',
-          payment_id: 11,
-          amount: 100,
-          currency_iso: 'BRL',
-          discount: 5,
-          period_from: '2026-09-12 10:00:00',
-          period_to: '2026-10-12 10:00:00',
-          payment_date: '2026-09-12 10:00:00',
-          tariff_option_id: 9,
-          sign,
-        },
-      })
-    ).resolves.toMatchObject({ valid: true, token_valid: true, signature_valid: true });
   });
 });

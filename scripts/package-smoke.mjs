@@ -27,7 +27,7 @@ try {
   assert.ok(paths.includes('dist/index.js') && paths.includes('dist/server.d.ts'));
   assert.ok(
     paths.every((path) =>
-      /^(dist\/|docs\/(marketplace-internals|embedded-surfaces|safe-e2e|tool-boundaries|webhooks)\.md$|README\.md$|LICENSE$|package\.json$)/.test(
+      /^(dist\/|docs\/(marketplace-internals|embedded-surfaces|safe-e2e|tool-boundaries)\.md$|README\.md$|LICENSE$|package\.json$)/.test(
         path
       )
     ),
@@ -76,7 +76,6 @@ try {
     env: {
       PATH: process.env.PATH,
       ALTEGIO_PARTNER_TOKEN: 'synthetic-package-token',
-      INTEGRATIONS_HUB_MCP_STATE_DIR: join(directory, 'state'),
     },
     stderr: 'pipe',
   });
@@ -89,14 +88,14 @@ try {
     !tools.some(({ name }) => /backoffice|publish_application|moderate_application/.test(name))
   );
   const { resources } = await client.listResources();
-  assert.equal(resources.length, 5);
+  assert.equal(resources.length, 4);
   for (const resource of resources) {
     const result = await client.readResource({ uri: resource.uri });
     assert.ok(result.contents[0].text.length > 100);
   }
   const prompt = await client.getPrompt({
     name: 'integrations_hub_safe_draft_rollout',
-    arguments: { partner_id: '3', location_id: '55' },
+    arguments: { partner_id: '3' },
   });
   assert.ok(prompt.messages.length);
   const plan = await client.callTool({

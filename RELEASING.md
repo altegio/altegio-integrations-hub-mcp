@@ -21,17 +21,13 @@ After a merge, maintainers must verify:
 
 Access paths, infrastructure addresses, credentials and operational evidence belong in the private platform runbook. This server retains the 2025-era stateful Streamable HTTP and stdio protocol flow after its SDK v2 migration. Enabling the 2026 protocol requires a separate compatibility decision and client/platform canaries.
 
-## Durable financial state
+## Earlier versions
 
-Mount `INTEGRATIONS_HUB_MCP_STATE_DIR` on persistent storage. Payment keys are global within that store and tied to the normalized request fingerprint. Existing completed payment records remain readable. Refunds use a deterministic key derived from the developer account, application and payment IDs. Caller ownership is checked before any replay.
-
-A durable `pending` record means the outcome is unknown, including a crash or timeout after sending the request. Check the actual payment/refund with authorized upstream evidence before touching that record. Do not retry with a new key. Once the outcome is established, an operator can preserve the original evidence and reconcile the record under the normal production-data approval process. This MCP intentionally offers no automatic clear/retry command. Losing the state volume or rolling back to code without reservation support can re-enable duplicate writes.
-
-Reservations use exclusive file creation across processes. Completed records use a private temporary file, fsync and atomic rename. Deploy a single service instance per state volume; separate volumes cannot coordinate idempotency.
+The server no longer reads the financial records that earlier versions wrote under the old state directory.
 
 ## Source distribution and publication
 
-`npm pack` creates an allowlisted tarball containing built code, declarations, the five MCP resource documents, README and MIT license. `npm run test:package` installs it in a temporary consumer and verifies the public exports and stdio interface. The package remains `private: true`; do not advertise a published npm install until an explicit publishing decision is made.
+`npm pack` creates an allowlisted tarball containing built code, declarations, the four MCP resource documents, README and MIT license. `npm run test:package` installs it in a temporary consumer and verifies the public exports and stdio interface. The package remains `private: true`; do not advertise a published npm install until an explicit publishing decision is made.
 
 Use semantic versioning and update [CHANGELOG.md](CHANGELOG.md) when preparing an approved release. The owner approved Pro-aligned repository settings on 5 November 2026: the repository remains public, private vulnerability reporting is enabled, and strict protections require both runtime checks, container verification, secret scanning and CodeQL. Independent exact-head review remains required; GitHub approval counts stay at zero. [CODEOWNERS](.github/CODEOWNERS) routes optional review to verified administrators. See the applied [repository settings](.github/REPOSITORY_SETTINGS.md).
 

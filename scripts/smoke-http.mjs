@@ -50,7 +50,7 @@ try {
   assert.ok(result.tools.some(({ name }) => name === 'integrations_hub_list_applications'));
   assert.ok(!result.tools.some(({ name }) => /backoffice|moderate_application/.test(name)));
   const { resources } = await rpc('resources/list', {});
-  assert.equal(resources.length, 5);
+  assert.equal(resources.length, 4);
   for (const resource of resources) {
     const read = await rpc('resources/read', { uri: resource.uri });
     assert.ok(read.contents[0].text.length > 100);

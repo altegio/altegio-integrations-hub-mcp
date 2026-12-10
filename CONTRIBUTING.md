@@ -11,13 +11,13 @@ npx --yes npm@12.2.2 ci --ignore-scripts
 npx --yes npm@12.2.2 run check
 ```
 
-Tests use synthetic data and temporary state. They do not need an Altegio account, credentials, private specifications, or live writes. Keep private diagnostic evidence out of commits and CI artifacts. The package remains `private: true`; the hosted service and source checkout are the supported installation paths.
+Tests use synthetic data. They do not need an Altegio account, credentials, private specifications, or live writes. Keep private diagnostic evidence out of commits and CI artifacts. The package remains `private: true`; the hosted service and source checkout are the supported installation paths.
 
 ## Changes and review
 
 Read [the API boundaries](docs/tool-boundaries.md) and [implementation reference](docs/marketplace-internals.md). Internal Developer Cabinet endpoints must stay explicitly labelled. Maintainers with source access verify route/DTO changes against the ERP and public API contracts; do not upload private source or specifications to a pull request. Contributors without access should link the published contract and describe what still needs maintainer verification.
 
-Preserve no-write plan mode, exact confirmations, current caller ownership, secret redaction and durable financial idempotency. Add a synthetic regression that fails before a behavioral fix. Never replay a customer write to reproduce an incident.
+Preserve no-write plan mode, exact confirmations, current caller ownership, secret redaction and the account-scoped application slug check. Add a synthetic regression that fails before a behavioral fix. Never replay a customer write to reproduce an incident.
 
 Run `npm run catalog` after changing tool names, descriptions or schemas. Commit both generated inventory files. `npm run check` checks formatting, actual lint rules, source/test types, coverage, build, inventory drift and an isolated installed tarball, including stdio, types, resources and a no-write plan.
 

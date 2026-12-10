@@ -1,11 +1,9 @@
-import { resolve } from 'node:path';
 import { z } from 'zod';
 
 export const ConfigSchema = z.object({
   ALTEGIO_PARTNER_TOKEN: z.string().min(1),
   ALTEGIO_USER_TOKEN: z.string().min(1).optional(),
   ALTEGIO_API_BASE: z.string().url().default('https://api.alteg.io/api/v1'),
-  ALTEGIO_APP_BASE: z.string().url().default('https://app.alteg.io'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8094),
   MCP_HTTP_HOST: z.string().min(1).default('127.0.0.1'),
   MCP_HTTP_ALLOWED_HOSTS: z.string().default('localhost,mcp.alteg.io'),
@@ -13,19 +11,10 @@ export const ConfigSchema = z.object({
     .string()
     .default('https://mcp.alteg.io,https://claude.ai,https://chatgpt.com'),
   MCP_HTTP_MAX_SESSIONS: z.coerce.number().int().min(1).default(384),
-  INTEGRATIONS_HUB_MCP_STATE_DIR: z.string().default('.integrations-hub-mcp'),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const parsed = ConfigSchema.parse({
-    ...env,
-    INTEGRATIONS_HUB_MCP_STATE_DIR:
-      env.INTEGRATIONS_HUB_MCP_STATE_DIR ?? env.MARKETPLACE_MCP_STATE_DIR,
-  });
-  return {
-    ...parsed,
-    INTEGRATIONS_HUB_MCP_STATE_DIR: resolve(parsed.INTEGRATIONS_HUB_MCP_STATE_DIR),
-  };
+  return ConfigSchema.parse(env);
 }

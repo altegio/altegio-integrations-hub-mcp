@@ -2,16 +2,13 @@ import type { Config } from './config.js';
 import { requestContext } from './context.js';
 import { MarketplaceError } from './errors.js';
 
-export type AuthLane = 'public' | 'user' | 'partner';
+export type AuthLane = 'public' | 'user';
 
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   lane: AuthLane;
-  host?: 'api' | 'app';
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
-  idempotencyKey?: string;
-  partnerToken?: string;
 }
 
 interface ApiEnvelope {
@@ -29,25 +26,19 @@ export class MarketplaceClient {
 
   async request(path: string, options: RequestOptions): Promise<unknown> {
     const method = options.method ?? 'GET';
-    const base =
-      options.host === 'app' ? this.config.ALTEGIO_APP_BASE : this.config.ALTEGIO_API_BASE;
+    const base = this.config.ALTEGIO_API_BASE;
     const url = new URL(`${base.replace(/\/$/, '')}/${path.replace(/^\//, '')}`);
     for (const [key, value] of Object.entries(options.query ?? {})) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
 
     const headers: Record<string, string> = { Accept: 'application/vnd.api.v2+json' };
-    if (options.lane !== 'public') {
-      const auth = [`Bearer ${options.partnerToken ?? this.config.ALTEGIO_PARTNER_TOKEN}`];
-      if (options.lane === 'user') {
-        const token = this.userToken();
-        if (!token)
-          throw new MarketplaceError('An Altegio user token is required for this operation.', 401);
-        auth.push(`User ${token}`);
-      }
-      headers.Authorization = auth.join(', ');
+    if (options.lane === 'user') {
+      const token = this.userToken();
+      if (!token)
+        throw new MarketplaceError('An Altegio user token is required for this operation.', 401);
+      headers.Authorization = `Bearer ${this.config.ALTEGIO_PARTNER_TOKEN}, User ${token}`;
     }
-    if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
 
     const callerSignal = requestContext()?.signal;
@@ -99,26 +90,5 @@ export class MarketplaceClient {
         403
       );
     }
-  }
-
-  async partnerTokenForAccount(partnerId: number): Promise<string> {
-    const response = (await this.request('/marketplace/developers/companies', {
-      lane: 'user',
-    })) as ApiEnvelope;
-    const accounts = response.data ?? response;
-    const account = Array.isArray(accounts)
-      ? (accounts as Array<Record<string, unknown>>).find((item) => Number(item.id) === partnerId)
-      : undefined;
-    const relationship = account?.partner_system as Record<string, unknown> | undefined;
-    const partnerSystem = (relationship?.data ?? relationship) as
-      Record<string, unknown> | undefined;
-    const token = partnerSystem?.token;
-    if (typeof token !== 'string' || token.length === 0) {
-      throw new MarketplaceError(
-        `Developer account ${partnerId} has no partner-system token visible to the current user.`,
-        403
-      );
-    }
-    return token;
   }
 }

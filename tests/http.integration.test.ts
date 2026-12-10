@@ -60,10 +60,8 @@ describe('HTTP transport', () => {
       const toolList = await tools.text();
       expect(tools.status).toBe(200);
       expect(toolList).toContain('integrations_hub_create_application');
-      expect(toolList).toContain('integrations_hub_validate_lifecycle_callback');
       expect(toolList).toContain('integrations_hub_list_entity_frames');
       expect(toolList).toContain('integrations_hub_replace_entity_frames');
-      expect(toolList).toContain('integrations_hub_install_sidebar_frame');
       expect(toolList).toContain('outputSchema');
     } finally {
       await new Promise<void>((resolve, reject) =>

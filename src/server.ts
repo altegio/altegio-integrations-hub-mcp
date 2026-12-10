@@ -22,19 +22,11 @@ const docsDirectory = resolve(currentDirectory, '..', 'docs');
 
 const resources = [
   {
-    uri: 'altegio://integrations-hub/webhooks',
-    name: 'integrations_hub_webhooks',
-    title: 'Owner webhook management',
-    description:
-      'Location entity subscriptions, application lifecycle callbacks, payload semantics, safety limits, and delivery diagnosis.',
-    file: 'webhooks.md',
-  },
-  {
     uri: 'altegio://integrations-hub/internals',
     name: 'integrations_hub_internals',
     title: 'Integrations Hub internals guide',
     description:
-      'Source-referenced Biz.ERP architecture, state machine, payloads, frames, callbacks, billing, caches, gates, and limitations.',
+      'Developer Cabinet account and application contracts, moderation, entity frames, statistics and reviews.',
     file: 'marketplace-internals.md',
   },
   {
@@ -42,15 +34,15 @@ const resources = [
     name: 'integrations_hub_embedded_surfaces',
     title: 'Embedded UI surfaces',
     description:
-      'Settings tab, journal sidebar panel and entity tabs: what each hand-off proves about the viewer, how to sign someone in without OAuth, iframe session and framing constraints, and how to edit a live application card.',
+      'Settings iframe configuration, viewer identity, entity tab declarations and full application card updates.',
     file: 'embedded-surfaces.md',
   },
   {
     uri: 'altegio://integrations-hub/safe-e2e',
     name: 'integrations_hub_safe_e2e',
-    title: 'Safe draft-to-install workflow',
+    title: 'Prepare a draft for moderation',
     description:
-      'A plan-first end-to-end recipe for creating, configuring, installing, activating, checking, updating, and uninstalling a draft.',
+      'Create a private draft, configure its card and entity frames, and submit it for human moderation.',
     file: 'safe-e2e.md',
   },
   {
@@ -58,7 +50,7 @@ const resources = [
     name: 'integrations_hub_tool_boundaries',
     title: 'Tool and API boundaries',
     description:
-      'Public, Developer Cabinet, partner, and restricted owner-facing surface classification.',
+      'Authentication and safety rules for public reads and Developer Cabinet operations.',
     file: 'tool-boundaries.md',
   },
 ] as const;
@@ -112,7 +104,7 @@ export function createServer(config: Config): Server {
         prompts: { listChanged: false },
       },
       instructions:
-        'Automate an Altegio developer account and its Integrations Hub applications. Start with read tools and mode=plan. Developer Cabinet operations use the caller Altegio token. Partner actions verify application ownership. Marketplace administration, moderation decisions, publication, ranking, commissions, and special-offer management are intentionally outside this public MCP. Read altegio://integrations-hub/tool-boundaries before using restricted owner-facing surfaces. Report a bug or a missing capability of this server with feedback_submit (ids only, not user complaints).',
+        'Automate an Altegio developer account and its Integrations Hub applications. Start with read tools and mode=plan. Developer Cabinet operations use the caller Altegio token. Marketplace administration, moderation decisions, publication, ranking, commissions, and special-offer management are intentionally outside this public MCP. Read altegio://integrations-hub/tool-boundaries for the authentication and confirmation requirements. Report a bug or a missing capability of this server with feedback_submit (ids only, not user complaints).',
     }
   );
   const specs = buildTools(config).sort((left, right) => left.name.localeCompare(right.name));
@@ -199,11 +191,8 @@ export function createServer(config: Config): Server {
       {
         name: 'integrations_hub_safe_draft_rollout',
         description:
-          'Drive a safe draft application rollout with plan/apply checkpoints and final cleanup.',
-        arguments: [
-          { name: 'partner_id', description: 'Developer account ID', required: true },
-          { name: 'location_id', description: 'Dedicated test location ID', required: true },
-        ],
+          'Prepare a private application draft for moderation with plan/apply checkpoints.',
+        arguments: [{ name: 'partner_id', description: 'Developer account ID', required: true }],
       },
     ],
   }));
@@ -215,20 +204,16 @@ export function createServer(config: Config): Server {
       );
     }
     const partnerId = request.params.arguments?.partner_id;
-    const locationId = request.params.arguments?.location_id;
-    if (!partnerId || !locationId)
-      throw new ProtocolError(
-        ProtocolErrorCode.InvalidParams,
-        'partner_id and location_id are required'
-      );
+    if (!partnerId)
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'partner_id is required');
     return {
-      description: 'Safe draft rollout',
+      description: 'Prepare a draft for moderation',
       messages: [
         {
           role: 'user',
           content: {
             type: 'text',
-            text: `Use developer account ${partnerId} and dedicated test location ${locationId}. Read altegio://integrations-hub/safe-e2e, inspect current accounts/metadata/rights, and run every mutation with mode=plan before mode=apply. Keep the app non-public/draft, request minimum permissions, verify pending/active state and callbacks, update one reversible field, verify again, then only uninstall if I explicitly provide the tool's exact confirmation phrase. Submit for human moderation when ready; this public MCP cannot publish or moderate applications.`,
+            text: `Use developer account ${partnerId}. Read altegio://integrations-hub/safe-e2e and inspect the catalogue metadata and available rights. Prepare a non-public application with the minimum permissions it needs. Read the current card and frame declarations before planning a replacement. Review each plan before applying it. When ready, save the moderation instructions and ask for confirmation to submit for human review.`,
           },
         },
       ],

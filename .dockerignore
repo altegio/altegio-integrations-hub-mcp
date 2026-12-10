@@ -10,5 +10,4 @@ docs/**
 !docs/embedded-surfaces.md
 !docs/safe-e2e.md
 !docs/tool-boundaries.md
-!docs/webhooks.md
 !LICENSE

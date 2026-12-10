@@ -9,7 +9,7 @@ test('a cancelled call never starts an upstream request', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch');
   await expect(
     runWithContext({ signal: AbortSignal.abort() }, () =>
-      new MarketplaceClient(testConfig).request('/unused', { lane: 'partner' })
+      new MarketplaceClient(testConfig).request('/unused', { lane: 'public' })
     )
   ).rejects.toThrow();
   expect(fetch).not.toHaveBeenCalled();

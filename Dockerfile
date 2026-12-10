@@ -18,13 +18,11 @@ RUN npm install --global npm@12.2.2 --ignore-scripts && npm ci --omit=dev --igno
     && rm -rf /usr/local/lib/node_modules/npm /opt/yarn-* \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/corepack
 COPY --from=builder --chown=nodejs:nodejs /app/dist ./dist
-COPY --chown=nodejs:nodejs docs/marketplace-internals.md docs/embedded-surfaces.md docs/safe-e2e.md docs/tool-boundaries.md docs/webhooks.md ./docs/
+COPY --chown=nodejs:nodejs docs/marketplace-internals.md docs/embedded-surfaces.md docs/safe-e2e.md docs/tool-boundaries.md ./docs/
 COPY LICENSE ./LICENSE
-RUN mkdir /data && chown nodejs:nodejs /data
 USER nodejs
-ENV NODE_ENV=production PORT=8094 MCP_HTTP_HOST=0.0.0.0 INTEGRATIONS_HUB_MCP_STATE_DIR=/data
+ENV NODE_ENV=production PORT=8094 MCP_HTTP_HOST=0.0.0.0
 EXPOSE 8094
-VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/health',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 ENTRYPOINT ["dumb-init", "--"]

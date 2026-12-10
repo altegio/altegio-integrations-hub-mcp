@@ -23,13 +23,13 @@ import { testConfig } from './helpers.js';
 
 const REPORT = {
   kind: 'bug',
-  summary: 'list_installations ignores status',
-  goal: 'List the active installations of application 7 for the developer.',
-  tool: 'integrations_hub_list_installations',
-  operation_id: 'marketplace_application_installations',
+  summary: 'list_applications omits a draft',
+  goal: 'Find draft application 7 in the developer account.',
+  tool: 'integrations_hub_list_applications',
+  operation_id: 'marketplace_applications_list',
   location_id: 4564,
-  observed: 'Installations in every status came back.',
-  expected: 'Only active installations.',
+  observed: 'The draft was missing from the list.',
+  expected: 'The list includes the draft.',
   impact: 'workaround',
 };
 
@@ -105,8 +105,8 @@ describe('feedback_submit', () => {
         report_id: receipt.report_id,
         kind: 'bug',
         impact: 'workaround',
-        reported_tool: 'integrations_hub_list_installations',
-        reported_operation_id: 'marketplace_application_installations',
+        reported_tool: 'integrations_hub_list_applications',
+        reported_operation_id: 'marketplace_applications_list',
         location_id: 4564,
         summary: REPORT.summary,
         goal: REPORT.goal,

@@ -1,6 +1,6 @@
 # Altegio Integrations Hub MCP
 
-TypeScript MCP server for the Altegio Integrations Hub, backed by Developer Cabinet and Marketplace partner APIs.
+TypeScript MCP server for the Altegio Integrations Hub, backed by the first-party Developer Cabinet API and catalogue endpoints.
 
 ## Before changes
 
@@ -20,10 +20,9 @@ npm run check
 
 - Every mutation has `mode: plan | apply`; `plan` performs no write request.
 - Destructive or production-sensitive operations require an exact confirmation phrase.
-- Backoffice operations require both `ALLOW_BACKOFFICE=true` and `ALTEGIO_ADMIN_USER_TOKEN`.
-- A caller must own the partner/application through Developer Cabinet before partner-token operations run.
-- Never log or return partner/user tokens. Normalize legacy `salon` names to `location` at the tool boundary.
-- Preserve server-side idempotency signals; add a local idempotency key for payment-like operations.
+- Keep Marketplace administration outside the server. Application-specific Developer Cabinet operations check ownership in the current caller’s account.
+- Never log or return credentials. Preserve recursive secret redaction.
+- Before creating an application, check for its slug in the selected developer account.
 
 ## MCP servers
 

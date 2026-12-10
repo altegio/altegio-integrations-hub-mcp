@@ -5,10 +5,6 @@ export const date = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
   .describe('Calendar date in YYYY-MM-DD format');
-export const dateTime = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
-  .describe('Local date and time in YYYY-MM-DD HH:mm:ss format');
 export const mode = z
   .enum(['plan', 'apply'])
   .describe('Use plan to preview without writing; use apply to send the mutation');
@@ -41,16 +37,7 @@ const baseAccount = {
     .describe('Legal entity type expected by Developer Cabinet'),
 };
 
-export const createAccountPayload = z
-  .object({
-    ...baseAccount,
-    partner_token: z
-      .string()
-      .min(1)
-      .optional()
-      .describe('Existing partner token to bind; treated as a secret and redacted'),
-  })
-  .strict();
+export const createAccountPayload = z.object(baseAccount).strict();
 
 export const accountPayload = z
   .object({
@@ -164,31 +151,5 @@ export const updateApplicationPayload = z
         ])
       )
       .describe('Validated Marketplace functionality slugs'),
-  })
-  .strict();
-
-export const installationSettings = z
-  .object({
-    webhook_urls: z
-      .array(httpsUrl)
-      .max(10)
-      .refine((urls) => new Set(urls).size === urls.length, {
-        message: 'Webhook destination URLs must be unique',
-      })
-      .default([])
-      .describe('Entity webhook receiver URLs installed for the location'),
-    chat_url: httpsUrl
-      .optional()
-      .describe(
-        'Optional journal sidebar chat-frame base URL. It is applied while the installation is still pending; an already-active installation rejects a repeat callback, so use install_sidebar_frame for it instead'
-      ),
-    tips_url: httpsUrl.optional().describe('Optional tips integration URL'),
-    channels: z
-      .array(z.enum(['sms', 'whatsapp']))
-      .default([])
-      .describe('Notification channels enabled during activation'),
-    api_key: z.string().min(1).optional().describe('Optional application API key; secret'),
-    login: z.string().min(1).optional().describe('Optional application login; secret'),
-    secret_key: z.string().min(1).optional().describe('Optional application secret key; secret'),
   })
   .strict();
