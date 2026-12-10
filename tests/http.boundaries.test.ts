@@ -118,3 +118,186 @@ describe('HTTP request boundaries', () => {
     ]);
   });
 });
+
+describe('Hub grant gate over HTTP', () => {
+  let server: Server;
+  let created: ReturnType<typeof createApp>;
+  let url: string;
+  const headers = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+  };
+  const v1Requests: string[] = [];
+  const v3Requests: string[] = [];
+
+  async function start(flag: boolean): Promise<void> {
+    created = createApp({ ...testConfig, INTEGRATIONS_HUB_REQUIRE_HUB_GRANT: flag });
+    server = created.app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+  }
+
+  beforeEach(() => {
+    v1Requests.length = 0;
+    v3Requests.length = 0;
+    const nativeFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const target = String(input);
+      const authorization = new Headers(init?.headers).get('authorization') ?? '';
+      if (target.startsWith(testConfig.ALTEGIO_API_V3_BASE)) {
+        const path = new URL(target).pathname.replace('/api/v3', '');
+        v3Requests.push(`${init?.method ?? 'GET'} ${path} ${authorization}`);
+        if (path === '/marketplace_app_scopes')
+          return new Response(JSON.stringify({ object: 'scope_catalog', groups: [] }));
+        const canWrite = authorization === 'Bearer ag_at_rw';
+        return new Response(
+          JSON.stringify({
+            type: 'about:blank',
+            title: canWrite ? 'Validation failed' : 'Missing scope',
+            status: canWrite ? 422 : 403,
+            code: canWrite ? 'validation_failed' : 'missing_scope',
+            instance: 'req',
+          }),
+          { status: canWrite ? 422 : 403, headers: { 'content-type': 'application/problem+json' } }
+        );
+      }
+      if (target.startsWith(testConfig.ALTEGIO_API_BASE)) {
+        v1Requests.push(`${init?.method ?? 'GET'} ${new URL(target).pathname}`);
+        return new Response(JSON.stringify({ success: true, data: [] }));
+      }
+      return nativeFetch(input, init);
+    });
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await Promise.all(Object.values(created.transports).map((transport) => transport.close()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  async function session(): Promise<string> {
+    const initialized = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'gate', version: '1' },
+        },
+      }),
+    });
+    await initialized.text();
+    return initialized.headers.get('mcp-session-id')!;
+  }
+
+  async function call(
+    sessionId: string,
+    token: string,
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<string> {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'mcp-session-id': sessionId, 'x-altegio-user-token': token },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: Math.floor(Math.random() * 1e6),
+        method: 'tools/call',
+        params: { name, arguments: args },
+      }),
+    });
+    const data = (await response.text()).split('\n').find((line) => line.startsWith('data: '))!;
+    const message = JSON.parse(data.slice('data: '.length)) as {
+      result?: { content?: Array<{ text?: string }> };
+      error?: { message: string };
+    };
+    return message.result?.content?.map((item) => item.text).join('\n') ?? message.error!.message;
+  }
+
+  const deleteAccount = (mode: 'plan' | 'apply'): Record<string, unknown> => ({
+    mode,
+    partner_id: 3,
+    confirmation: 'DELETE DEVELOPER ACCOUNT 3',
+  });
+
+  test('a read-only token cannot run a v1 write in apply and no v1 request is sent', async () => {
+    await start(true);
+    const text = await call(
+      await session(),
+      'ag_at_read',
+      'integrations_hub_delete_developer_account',
+      deleteAccount('apply')
+    );
+    expect(text).toContain('can read the Integrations Hub but cannot change it');
+    expect(v1Requests).toEqual([]);
+    expect(v3Requests.map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual([
+      'GET /marketplace_app_scopes',
+      'POST /developers/3/marketplace_apps',
+    ]);
+  });
+
+  test('plan mode of a write tool needs only the read grant', async () => {
+    await start(true);
+    const text = await call(
+      await session(),
+      'ag_at_read',
+      'integrations_hub_delete_developer_account',
+      deleteAccount('plan')
+    );
+    expect(text).toContain('"applied": false');
+    expect(v3Requests.map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual([
+      'GET /marketplace_app_scopes',
+    ]);
+  });
+
+  test('two callers on one session are gated by their own tokens', async () => {
+    await start(true);
+    const sessionId = await session();
+    const [allowed, refused] = await Promise.all([
+      call(
+        sessionId,
+        'ag_at_rw',
+        'integrations_hub_delete_developer_account',
+        deleteAccount('apply')
+      ),
+      call(
+        sessionId,
+        'ag_at_read',
+        'integrations_hub_delete_developer_account',
+        deleteAccount('apply')
+      ),
+    ]);
+    expect(allowed).not.toContain('cannot change');
+    expect(refused).toContain('cannot change');
+    expect(v1Requests).toEqual(['DELETE /api/v1/marketplace/developers/companies/3']);
+  });
+
+  test('a grant proven in one session is reused by another session of the same caller', async () => {
+    await start(true);
+    await call(await session(), 'ag_at_read', 'integrations_hub_list_developer_accounts', {});
+    await call(await session(), 'ag_at_read', 'integrations_hub_list_developer_accounts', {});
+    expect(v3Requests).toHaveLength(1);
+    expect(v1Requests).toHaveLength(2);
+  });
+
+  test('the feedback tool is never gated', async () => {
+    await start(true);
+    await call(await session(), 'ag_at_read', 'feedback_submit', {});
+    expect(v3Requests).toEqual([]);
+  });
+
+  test('with the flag off no probe is sent', async () => {
+    await start(false);
+    await call(
+      await session(),
+      'ag_at_read',
+      'integrations_hub_delete_developer_account',
+      deleteAccount('apply')
+    );
+    expect(v3Requests).toEqual([]);
+    expect(v1Requests).toEqual(['DELETE /api/v1/marketplace/developers/companies/3']);
+  });
+});

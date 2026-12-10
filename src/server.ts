@@ -12,7 +12,15 @@ import {
 import { z } from 'zod';
 import type { Config } from './config.js';
 import { safeError } from './errors.js';
-import { FEEDBACK_NUDGE, invitesFeedback, logSafeToken, sessionLogId } from './feedback.js';
+import {
+  FEEDBACK_NUDGE,
+  FEEDBACK_TOOL,
+  invitesFeedback,
+  logSafeToken,
+  sessionLogId,
+} from './feedback.js';
+import { MarketplaceClient } from './client.js';
+import { HubGrantGate } from './hub-grant.js';
 import { redactSecrets } from './redact.js';
 import { buildTools, type ToolCall, type ToolSpec } from './tools.js';
 import { parseRequestContext, requestContext, runWithContext } from './context.js';
@@ -102,7 +110,12 @@ function callCorrelation(server: Server, extra: ServerContext): ToolCall['correl
   };
 }
 
-export function createServer(config: Config): Server {
+export interface ServerOptions {
+  /** Shared across HTTP sessions so a grant proven once is cached for the whole process. */
+  hubGrantGate?: HubGrantGate;
+}
+
+export function createServer(config: Config, options: ServerOptions = {}): Server {
   const server = new Server(
     { name: '@altegio/integrations-hub-mcp', version: '0.1.0' },
     {
@@ -117,6 +130,9 @@ export function createServer(config: Config): Server {
   );
   const specs = buildTools(config).sort((left, right) => left.name.localeCompare(right.name));
   const byName = new Map(specs.map((spec) => [spec.name, spec]));
+  const hubGrantGate = config.INTEGRATIONS_HUB_REQUIRE_HUB_GRANT
+    ? (options.hubGrantGate ?? new HubGrantGate(new MarketplaceClient(config)))
+    : undefined;
 
   server.setRequestHandler('tools/list', async () => ({ tools: specs.map(toTool) }));
   server.setRequestHandler('tools/call', async (request, extra): Promise<CallToolResult> => {
@@ -126,6 +142,8 @@ export function createServer(config: Config): Server {
         ProtocolErrorCode.MethodNotFound,
         `Unknown tool: ${request.params.name}`
       );
+    const args = request.params.arguments ?? {};
+    const gate = extra.http?.req && spec.name !== FEEDBACK_TOOL ? hubGrantGate : undefined;
     try {
       const result = redactSecrets(
         await runWithContext(
@@ -135,10 +153,13 @@ export function createServer(config: Config): Server {
               : requestContext()),
             signal: extra.mcpReq.signal,
           },
-          () =>
-            spec.handler(request.params.arguments ?? {}, {
-              correlation: callCorrelation(server, extra),
-            })
+          async () => {
+            await gate?.assert(
+              !spec.readOnly && args.mode === 'apply' ? 'write' : 'read',
+              typeof args.partner_id === 'number' ? args.partner_id : undefined
+            );
+            return spec.handler(args, { correlation: callCorrelation(server, extra) });
+          }
         )
       );
       return {

@@ -8,6 +8,8 @@ import { isInitializeRequest } from '@modelcontextprotocol/server';
 import { loadConfig, type Config } from './config.js';
 import { parseRequestContext, runWithContext } from './context.js';
 import { createServer } from './server.js';
+import { MarketplaceClient } from './client.js';
+import { HubGrantGate } from './hub-grant.js';
 import { HttpSessionBudget, type HttpSessionLease } from './http-sessions.js';
 import { requestGuards } from './http-guards.js';
 
@@ -63,6 +65,9 @@ export function createApp(
     options.idleTimeoutMs
   );
   const leases = new WeakMap<NodeStreamableHTTPServerTransport, HttpSessionLease>();
+  const hubGrantGate = config.INTEGRATIONS_HUB_REQUIRE_HUB_GRANT
+    ? new HubGrantGate(new MarketplaceClient({ ...config, ALTEGIO_USER_TOKEN: undefined }))
+    : undefined;
   app.disable('x-powered-by');
   app.use('/mcp', requestGuards(config));
   app.use(express.json({ limit: '1mb' }));
@@ -107,7 +112,9 @@ export function createApp(
     try {
       // A local stdio credential must never become the fallback identity of an HTTP caller.
       if (initializing)
-        await createServer({ ...config, ALTEGIO_USER_TOKEN: undefined }).connect(transport);
+        await createServer({ ...config, ALTEGIO_USER_TOKEN: undefined }, { hubGrantGate }).connect(
+          transport
+        );
       await runWithContext(parseRequestContext(request.headers), () =>
         transport!.handleRequest(request, response, request.body)
       );
