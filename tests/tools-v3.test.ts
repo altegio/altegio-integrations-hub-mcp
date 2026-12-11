@@ -84,6 +84,23 @@ describe('v3 read tools', () => {
     expect(client.v3Calls).toHaveLength(0);
   });
 
+  test('get adds the Developer Hub page of the application, where its secret is issued', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set('GET /developers/3/marketplace_apps/48', {
+      status: 200,
+      body: { id: 48, title: 'Smart Reminders' },
+    });
+    const result = await v3Tool(client, 'integrations_hub_v3_get_app').handler({
+      partner_id: 3,
+      marketplace_app_id: 48,
+    });
+    expect(result).toEqual({
+      id: 48,
+      title: 'Smart Reminders',
+      developer_hub_url: 'https://app.example.test/developer_hub/3/apps/48',
+    });
+  });
+
   test('401 tells the caller to sign in again', async () => {
     const client = new FakeClient();
     client.v3Responses.set('GET /developers/3/marketplace_apps/48', problem(401, 'invalid_token'));
@@ -399,7 +416,11 @@ describe('v3 write tools', () => {
     expect(first).toMatchObject({
       ok: true,
       applied: true,
-      data: { id: 48, oauth_client: null },
+      data: {
+        id: 48,
+        oauth_client: null,
+        developer_hub_url: 'https://app.example.test/developer_hub/3/apps/48',
+      },
     });
     expect(
       client.v3Calls.map((call) => [call.options.method ?? 'GET', call.options.query])
@@ -408,7 +429,12 @@ describe('v3 write tools', () => {
       ['POST', undefined],
     ]);
     const second = await target.handler(createInput);
-    expect(second).toMatchObject({ ok: true, applied: false, idempotent: true, data: { id: 48 } });
+    expect(second).toMatchObject({
+      ok: true,
+      applied: false,
+      idempotent: true,
+      data: { id: 48, developer_hub_url: 'https://app.example.test/developer_hub/3/apps/48' },
+    });
     expect(writes(client)).toHaveLength(1);
     expect(client.v3Calls.at(-1)!.options.query).toEqual({ limit: 1 });
   });

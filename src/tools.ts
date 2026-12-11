@@ -1211,6 +1211,6 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
         };
       }
     ),
-    ...buildV3Tools({ client, idempotency }),
+    ...buildV3Tools({ client, idempotency, appBase: config.ALTEGIO_APP_BASE }),
   ];
 }

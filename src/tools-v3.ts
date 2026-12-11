@@ -10,6 +10,8 @@ import { VERSION_CHOICE } from './version-choice.js';
 export interface V3ToolDeps {
   client: MarketplaceClient;
   idempotency: IdempotencyStore;
+  /** Address of the Altegio web app, where the Developer Hub lives. */
+  appBase: string;
 }
 
 const partnerId = positiveId.describe(
@@ -130,7 +132,7 @@ function withHint(error: unknown): unknown {
   });
 }
 
-export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
+export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): ToolSpec[] {
   const v3 = async (path: string, options: V3RequestOptions = {}): Promise<V3Response> => {
     try {
       return await client.requestV3(path, options);
@@ -140,6 +142,14 @@ export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
   };
   const appPath = (partner: number, app: number): string =>
     `/developers/${partner}/marketplace_apps/${app}`;
+  const withHubUrl = (partner: number, app: unknown): unknown => {
+    const id = (app as { id?: unknown } | null)?.id;
+    if (typeof id !== 'number') return app;
+    return {
+      ...(app as Record<string, unknown>),
+      developer_hub_url: new URL(`/developer_hub/${partner}/apps/${id}`, appBase).href,
+    };
+  };
 
   /** Reads at most 100 pages; the API lists oldest first, so a recent app may be past them. */
   const appsWithTitle = async (
@@ -187,11 +197,11 @@ export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
     ),
     tool(
       'integrations_hub_v3_get_app',
-      'Get one v3 marketplace application: scopes, webhook and setup addresses, install link, OAuth client without its secret, readiness and publication status.',
+      'Get one v3 marketplace application: scopes, webhook and setup addresses, install link, OAuth client without its secret, readiness and publication status. developer_hub_url is the application page in the Developer Hub, where the OAuth client secret is issued.',
       z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
       { readOnly: true },
       async ({ partner_id, marketplace_app_id }) =>
-        (await v3(appPath(partner_id, marketplace_app_id))).body
+        withHubUrl(partner_id, (await v3(appPath(partner_id, marketplace_app_id))).body)
     ),
     tool(
       'integrations_hub_v3_get_scope_catalog',
@@ -210,7 +220,7 @@ export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
     ),
     tool(
       'integrations_hub_v3_create_app',
-      `Plan or create a v3 marketplace application together with its OAuth client. The new application has no scopes and no publication card, and its OAuth client secret is issued only in the Developer Hub. Requires a durable idempotency_key: a repeated apply with the same key returns the stored result instead of creating a second application. ${VERSION_CHOICE}`,
+      `Plan or create a v3 marketplace application together with its OAuth client. The new application has no scopes and no publication card, and its OAuth client secret is issued only in the Developer Hub, on the page the result gives as developer_hub_url. Requires a durable idempotency_key: a repeated apply with the same key returns the stored result instead of creating a second application. ${VERSION_CHOICE}`,
       z
         .object({
           mode,
@@ -239,7 +249,13 @@ export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
           try {
             const previous = await idempotency.get(key, fingerprint);
             if (previous !== undefined)
-              return { ok: true, applied: false, idempotent: true, operation, data: previous };
+              return {
+                ok: true,
+                applied: false,
+                idempotent: true,
+                operation,
+                data: withHubUrl(partner_id, previous),
+              };
             await idempotency.reserve(key, fingerprint);
           } catch (error) {
             if (!(error instanceof PendingIdempotencyError)) throw error;
@@ -258,7 +274,7 @@ export function buildV3Tools({ client, idempotency }: V3ToolDeps): ToolSpec[] {
           }
           const created = await v3(path, { method: 'POST', body: app });
           await idempotency.put(key, fingerprint, created.body);
-          return bodyResult(operation, created.body);
+          return bodyResult(operation, withHubUrl(partner_id, created.body));
         });
       }
     ),
