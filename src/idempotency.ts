@@ -4,6 +4,9 @@ import { resolve } from 'node:path';
 import { MarketplaceError } from './errors.js';
 import { redactSecrets } from './redact.js';
 
+/** The key holds a reservation whose write never recorded an outcome. */
+export class PendingIdempotencyError extends MarketplaceError {}
+
 interface Entry {
   fingerprint: string;
   result: unknown;
@@ -66,7 +69,7 @@ export class IdempotencyStore {
         );
       }
       if (entry.state === 'pending') {
-        throw new MarketplaceError(
+        throw new PendingIdempotencyError(
           'This financial operation is pending or has an unknown outcome. Reconcile it with Altegio before retrying; do not use a new key.',
           409
         );
@@ -86,7 +89,7 @@ export class IdempotencyStore {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const file = await open(this.file(key), 'wx', 0o600).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'EEXIST') {
-        throw new MarketplaceError(
+        throw new PendingIdempotencyError(
           'Financial operation already reserved; reconciliation is required.',
           409
         );

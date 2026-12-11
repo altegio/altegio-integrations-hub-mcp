@@ -12,9 +12,18 @@ import {
 import { z } from 'zod';
 import type { Config } from './config.js';
 import { safeError } from './errors.js';
-import { FEEDBACK_NUDGE, invitesFeedback, logSafeToken, sessionLogId } from './feedback.js';
+import {
+  FEEDBACK_NUDGE,
+  FEEDBACK_TOOL,
+  invitesFeedback,
+  logSafeToken,
+  sessionLogId,
+} from './feedback.js';
+import { MarketplaceClient } from './client.js';
+import { HubGrantGate } from './hub-grant.js';
 import { redactSecrets } from './redact.js';
 import { buildTools, type ToolCall, type ToolSpec } from './tools.js';
+import { confirmAppVersion, VERSION_CHOICE } from './version-choice.js';
 import { parseRequestContext, requestContext, runWithContext } from './context.js';
 
 const currentDirectory = dirname(fileURLToPath(import.meta.url));
@@ -102,7 +111,12 @@ function callCorrelation(server: Server, extra: ServerContext): ToolCall['correl
   };
 }
 
-export function createServer(config: Config): Server {
+export interface ServerOptions {
+  /** Shared across HTTP sessions so a grant proven once is cached for the whole process. */
+  hubGrantGate?: HubGrantGate;
+}
+
+export function createServer(config: Config, options: ServerOptions = {}): Server {
   const server = new Server(
     { name: '@altegio/integrations-hub-mcp', version: '0.1.0' },
     {
@@ -112,11 +126,15 @@ export function createServer(config: Config): Server {
         prompts: { listChanged: false },
       },
       instructions:
-        'Automate an Altegio developer account and its Integrations Hub applications. Start with read tools and mode=plan. Developer Cabinet operations use the caller Altegio token. Partner actions verify application ownership. Marketplace administration, moderation decisions, publication, ranking, commissions, and special-offer management are intentionally outside this public MCP. Read altegio://integrations-hub/tool-boundaries before using restricted owner-facing surfaces. Report a bug or a missing capability of this server with feedback_submit (ids only, not user complaints).',
+        'Automate an Altegio developer account and its Integrations Hub applications. Start with read tools and mode=plan. Developer Cabinet operations use the caller Altegio token. Partner actions verify application ownership. Marketplace administration, moderation decisions, publication, ranking, commissions, and special-offer management are intentionally outside this public MCP. Read altegio://integrations-hub/tool-boundaries before using restricted owner-facing surfaces. Report a bug or a missing capability of this server with feedback_submit (ids only, not user complaints). ' +
+        VERSION_CHOICE,
     }
   );
   const specs = buildTools(config).sort((left, right) => left.name.localeCompare(right.name));
   const byName = new Map(specs.map((spec) => [spec.name, spec]));
+  const hubGrantGate = config.INTEGRATIONS_HUB_REQUIRE_HUB_GRANT
+    ? (options.hubGrantGate ?? new HubGrantGate(new MarketplaceClient(config)))
+    : undefined;
 
   server.setRequestHandler('tools/list', async () => ({ tools: specs.map(toTool) }));
   server.setRequestHandler('tools/call', async (request, extra): Promise<CallToolResult> => {
@@ -126,21 +144,26 @@ export function createServer(config: Config): Server {
         ProtocolErrorCode.MethodNotFound,
         `Unknown tool: ${request.params.name}`
       );
+    const args = request.params.arguments ?? {};
+    const gate = extra.http?.req && spec.name !== FEEDBACK_TOOL ? hubGrantGate : undefined;
     try {
-      const result = redactSecrets(
-        await runWithContext(
-          {
-            ...(extra.http?.req
-              ? parseRequestContext(Object.fromEntries(extra.http.req.headers))
-              : requestContext()),
-            signal: extra.mcpReq.signal,
-          },
-          () =>
-            spec.handler(request.params.arguments ?? {}, {
-              correlation: callCorrelation(server, extra),
-            })
-        )
+      const done = await runWithContext(
+        {
+          ...(extra.http?.req
+            ? parseRequestContext(Object.fromEntries(extra.http.req.headers))
+            : requestContext()),
+          signal: extra.mcpReq.signal,
+        },
+        async () => {
+          await gate?.assert(
+            !spec.readOnly && args.mode === 'apply' ? 'write' : 'read',
+            typeof args.partner_id === 'number' ? args.partner_id : undefined
+          );
+          await confirmAppVersion(server, spec.name, args, extra);
+          return spec.handler(args, { correlation: callCorrelation(server, extra) });
+        }
       );
+      const result = redactSecrets(done);
       return {
         content: [
           {

@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": ["plan", "apply"],
+      "description": "Use plan to preview without writing; use apply to send the mutation"
+    },
+    "partner_id": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991,
+      "description": "Positive integer identifier"
+    },
+    "application": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "description": "Marketplace application title"
+        },
+        "short_description": {
+          "type": "string",
+          "minLength": 3,
+          "description": "Short catalogue-card description"
+        },
+        "icon": {
+          "description": "New icon as a data:image/...;base64 data URL. Biz.ERP uploads it to Marketplace storage. Omit this field to keep the current icon; the hosted icon URL returned by reads is rejected because Biz.ERP would store its decoded bytes as a corrupt image.",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^data:image\\/[-+.\\w]+;(?:name=[^;]+;)?base64,[A-Za-z0-9+/]+={0,2}$",
+              "description": "Base64 image data URL"
+            },
+            { "type": "null" }
+          ]
+        },
+        "category_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Marketplace category ID"
+        },
+        "country_ids": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Positive integer identifier"
+          },
+          "description": "Country IDs where the app is available"
+        },
+        "website_url": {
+          "anyOf": [
+            { "type": "string", "format": "uri", "description": "Absolute HTTPS URL" },
+            { "type": "string", "const": "" }
+          ],
+          "description": "Application website HTTPS URL, or an empty string"
+        },
+        "price": { "type": "string", "description": "Human-readable catalogue price" },
+        "trial_duration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Free trial duration in days"
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Positive integer identifier"
+          },
+          "description": "Marketplace channel dictionary IDs"
+        },
+        "permissions": {
+          "type": "object",
+          "propertyNames": { "type": "string", "minLength": 1 },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "description": "Complete permission map keyed by current permission slug; includes flags, IDs, and numeric day limits such as -1 for unlimited history"
+        },
+        "callback_url": {
+          "default": "",
+          "description": "Backend URL for uninstall, freeze, and payment lifecycle callbacks",
+          "anyOf": [
+            { "type": "string", "format": "uri", "description": "Absolute HTTPS URL" },
+            { "type": "string", "const": "" }
+          ]
+        },
+        "registration_redirect_url": {
+          "default": "",
+          "description": "Application setup/settings URL opened after installation",
+          "anyOf": [
+            { "type": "string", "format": "uri", "description": "Absolute HTTPS URL" },
+            { "type": "string", "const": "" }
+          ]
+        },
+        "is_personal_data_access_needed": {
+          "default": false,
+          "description": "Whether the settings URL receives encrypted user_data parameters",
+          "type": "boolean"
+        },
+        "is_multiple_salons_allowed": {
+          "default": false,
+          "description": "Whether one setup can cover multiple locations",
+          "type": "boolean"
+        },
+        "is_iframe": {
+          "default": false,
+          "description": "Embed registration_redirect_url inside Altegio instead of opening a new tab",
+          "type": "boolean"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9_]+$",
+          "description": "Stable application identifier; existing Integrations Hub slugs may contain underscores"
+        },
+        "is_nonpublic": {
+          "default": false,
+          "description": "Keep the application private/non-public",
+          "type": "boolean"
+        },
+        "nonpublic_webhook_url": {
+          "description": "Optional webhook URL for a non-public application",
+          "anyOf": [
+            { "type": "string", "format": "uri", "description": "Absolute HTTPS URL" },
+            { "type": "null" }
+          ]
+        },
+        "monetization_type": {
+          "type": "string",
+          "enum": ["free", "paid", "freemium"],
+          "description": "Application monetization model"
+        }
+      },
+      "required": [
+        "title",
+        "short_description",
+        "category_id",
+        "country_ids",
+        "website_url",
+        "price",
+        "trial_duration",
+        "channels",
+        "permissions",
+        "callback_url",
+        "registration_redirect_url",
+        "is_personal_data_access_needed",
+        "is_multiple_salons_allowed",
+        "is_iframe",
+        "slug",
+        "is_nonpublic",
+        "monetization_type"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": ["mode", "partner_id", "application"],
+  "additionalProperties": false
+}
