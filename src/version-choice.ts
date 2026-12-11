@@ -25,7 +25,13 @@ const ANSWER_TIMEOUT_MS = 600_000;
 
 const question = {
   mode: 'form' as const,
-  message: `Which kind of Altegio application should be created?\n${V3_LINE}\n${V1_LINE}`,
+  // Some hosts cut a line at the window width instead of wrapping it: keep every line short.
+  message: [
+    'Which kind of Altegio application should be created?',
+    V3_LINE,
+    'v1: the previous model with a partner token and system-user rights.',
+    'Choose v1 only for what v3 does not have yet: an SMS provider or a chat bot.',
+  ].join('\n'),
   requestedSchema: {
     type: 'object' as const,
     properties: {

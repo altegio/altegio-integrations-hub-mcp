@@ -163,6 +163,9 @@ describe('version choice before creating an application', () => {
         },
       });
       expect(JSON.stringify(asked[0]!.requestedSchema)).not.toContain('default');
+      const lines = String(asked[0]!.message).split('\n');
+      expect(lines).toHaveLength(4);
+      expect(Math.max(...lines.map((line) => line.length))).toBeLessThanOrEqual(80);
       expect(writes).toHaveLength(1);
     } finally {
       await close();
