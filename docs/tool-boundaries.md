@@ -35,7 +35,7 @@ Financial operations recheck ownership before replaying a stored result. Durable
 
 The v3 tools call API v3 with `Authorization: Bearer <user token>` and no partner token. `partner_id` is the developer account id and goes into the path as `developer_id`; the scope catalog has no account in its path. Errors arrive as `application/problem+json` and are returned with a hint: `401` means signing in again, `403 missing_scope` means the connection lacks a Hub scope, `404` means no Hub access, a foreign account or application, or no publication card yet. `429` and `5xx` are returned as retryable, with `retry_after` when the API sends it.
 
-- Creation needs `app_version: "v3"` and an `idempotency_key`; both create tools ask the user for the version before `apply` (see the README).
+- Creation needs an `idempotency_key`. `integrations_hub_v3_create_app` is the only tool that creates an application: this server no longer creates v1 applications.
 - `integrations_hub_v3_update_app` needs a confirmation phrase when the patch changes `setup_url` or `webhook_url`, because that affects every installed business.
 - `integrations_hub_v3_replace_app_scopes` replaces the whole scope list. Narrowing revokes the removed scopes from live installations at once; widening deletes pending installations, and existing locations get the new scopes only by reinstalling. The plan shows the current and proposed lists; apply needs the confirmation phrase.
 - `integrations_hub_v3_submit_publication` needs a confirmation phrase; the country list cannot change after submission. A `422 validation_failed` returns the card's `readiness.sections`.

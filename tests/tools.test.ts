@@ -8,10 +8,10 @@ describe('tool contracts', () => {
   test('tool names are unique and surface is broad', () => {
     const tools = buildTools(testConfig, new FakeClient());
     expect(new Set(tools.map((item) => item.name)).size).toBe(tools.length);
-    expect(tools).toHaveLength(46);
+    expect(tools).toHaveLength(45);
     expect(tools.map((item) => item.name)).toEqual(
       expect.arrayContaining([
-        'integrations_hub_create_application',
+        'integrations_hub_update_application',
         'integrations_hub_activate_installation',
         'integrations_hub_record_payment',
         'integrations_hub_get_statistics',
@@ -21,6 +21,14 @@ describe('tool contracts', () => {
       ])
     );
     expect(tools.every((item) => !item.name.includes('backoffice'))).toBe(true);
+  });
+
+  test('v3 is the only way to create an application', () => {
+    const tools = buildTools(testConfig, new FakeClient());
+    expect(tools.map((item) => item.name)).not.toContain('integrations_hub_create_application');
+    expect(
+      tools.filter((item) => /create/.test(item.name) && /app/.test(item.name)).map((i) => i.name)
+    ).toEqual(['integrations_hub_v3_create_app']);
   });
 
   test('plan mode performs no write', async () => {
@@ -100,7 +108,7 @@ describe('tool contracts', () => {
 
   test('icon accepts a base64 data URL and rejects a hosted icon URL', () => {
     const target = buildTools(testConfig, new FakeClient()).find(
-      (item) => item.name === 'integrations_hub_create_application'
+      (item) => item.name === 'integrations_hub_update_application'
     )!;
     const application = {
       title: 'Existing app',
@@ -120,8 +128,13 @@ describe('tool contracts', () => {
       slug: 'existing_app',
       is_nonpublic: false,
       monetization_type: 'free',
+      full_description: 'Existing app description',
+      features_description: [],
+      promo_materials: [],
+      questions: [],
+      functionalities: [],
     };
-    const base = { mode: 'plan', partner_id: 3 };
+    const base = { mode: 'plan', partner_id: 3, application_id: 7 };
 
     expect(
       target.schema.safeParse({
@@ -138,46 +151,15 @@ describe('tool contracts', () => {
     ).toBe(false);
   });
 
-  test('create application is idempotent by slug', async () => {
-    const client = new FakeClient();
-    const target = buildTools(testConfig, client).find(
-      (item) => item.name === 'integrations_hub_create_application'
-    )!;
-    const result = await target.handler({
-      mode: 'apply',
-      partner_id: 3,
-      application: {
-        title: 'Existing app',
-        short_description: 'Existing app',
-        category_id: 1,
-        country_ids: [1],
-        website_url: 'https://example.com',
-        price: '0',
-        trial_duration: 0,
-        channels: [],
-        permissions: {},
-        callback_url: '',
-        registration_redirect_url: '',
-        is_personal_data_access_needed: false,
-        is_multiple_salons_allowed: false,
-        is_iframe: false,
-        slug: 'ExistingApp',
-        is_nonpublic: true,
-        monetization_type: 'free',
-      },
-    });
-    expect(client.calls).toHaveLength(0);
-    expect(result).toMatchObject({ applied: false, idempotent: true });
-  });
-
   test('application plan preserves embedded settings iframe configuration', async () => {
     const client = new FakeClient();
     const target = buildTools(testConfig, client).find(
-      (item) => item.name === 'integrations_hub_create_application'
+      (item) => item.name === 'integrations_hub_update_application'
     )!;
     const result = await target.handler({
       mode: 'plan',
       partner_id: 3,
+      application_id: 7,
       application: {
         title: 'Iframe app',
         short_description: 'Iframe settings',
@@ -192,6 +174,10 @@ describe('tool contracts', () => {
         is_iframe: true,
         slug: 'IframeApp',
         monetization_type: 'free',
+        features_description: [],
+        promo_materials: [],
+        questions: [],
+        functionalities: [],
       },
     });
 
