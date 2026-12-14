@@ -13,6 +13,8 @@ export const ConfigSchema = z.object({
   ALTEGIO_API_BASE: z.string().url().default('https://api.alteg.io/api/v1'),
   ALTEGIO_API_V3_BASE: z.string().url().default('https://api.alteg.io/api/v3'),
   ALTEGIO_APP_BASE: z.string().url().default('https://app.alteg.io'),
+  /** The address hosts connect to; names this server in the 401 challenge of a refused token. */
+  MCP_PUBLIC_BASE_URL: z.string().url().default('https://mcp.alteg.io/integrations-hub'),
   PORT: z.coerce.number().int().min(1).max(65535).default(8094),
   MCP_HTTP_HOST: z.string().min(1).default('127.0.0.1'),
   MCP_HTTP_ALLOWED_HOSTS: z.string().default('localhost,mcp.alteg.io'),

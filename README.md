@@ -82,6 +82,7 @@ ALTEGIO_USER_TOKEN=optional-for-local-stdio
 ALTEGIO_API_BASE=https://api.alteg.io/api/v1
 ALTEGIO_API_V3_BASE=https://api.alteg.io/api/v3
 ALTEGIO_APP_BASE=https://app.alteg.io
+MCP_PUBLIC_BASE_URL=https://mcp.alteg.io/integrations-hub
 PORT=8094
 INTEGRATIONS_HUB_MCP_STATE_DIR=.integrations-hub-mcp
 INTEGRATIONS_HUB_REQUIRE_HUB_GRANT=

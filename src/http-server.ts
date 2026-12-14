@@ -56,6 +56,17 @@ function rejectSessionlessRequest(response: express.Response, sessionId: string 
   });
 }
 
+/**
+ * The challenge for a token the proxy passed and the API refused. It names the protected-resource
+ * document of the address the host connected to (RFC 9728), as the proxy's own challenge does, so
+ * the host refreshes the token or signs in again.
+ */
+export function refusedTokenChallenge(publicBaseUrl: string): string {
+  const base = new URL(publicBaseUrl);
+  const metadata = `${base.origin}/.well-known/oauth-protected-resource${base.pathname.replace(/\/+$/, '')}`;
+  return `Bearer realm="${base.host}", error="invalid_token", resource_metadata="${metadata}", error_description="Sign in with Altegio again"`;
+}
+
 /** A single tools/call of any tool the Hub grant gate covers. */
 function isGatedToolCall(body: unknown): boolean {
   const message = body as { method?: unknown; params?: { name?: unknown } } | null;
@@ -132,10 +143,7 @@ export function createApp(
         (error: unknown) => error
       );
       if (refusal instanceof MarketplaceError && refusal.status === 401) {
-        response.setHeader(
-          'WWW-Authenticate',
-          'Bearer error="invalid_token", error_description="The access token expired or was revoked"'
-        );
+        response.setHeader('WWW-Authenticate', refusedTokenChallenge(config.MCP_PUBLIC_BASE_URL));
         response.status(401).json({
           jsonrpc: '2.0',
           id: requestId,

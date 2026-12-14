@@ -3,7 +3,8 @@ import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { once } from 'node:events';
 import { feedbackLog } from '../src/feedback.js';
-import { createApp } from '../src/http-server.js';
+import { loadConfig } from '../src/config.js';
+import { createApp, refusedTokenChallenge } from '../src/http-server.js';
 import { testConfig } from './helpers.js';
 
 /** JSON-RPC messages of an SSE response, in order. */
@@ -345,7 +346,7 @@ describe('Hub grant gate over HTTP', () => {
       });
       expect(response.status).toBe(401);
       expect(response.headers.get('www-authenticate')).toBe(
-        'Bearer error="invalid_token", error_description="The access token expired or was revoked"'
+        'Bearer realm="mcp.example.test", error="invalid_token", resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/integrations-hub", error_description="Sign in with Altegio again"'
       );
       expect(await response.json()).toEqual({
         jsonrpc: '2.0',
@@ -498,5 +499,33 @@ describe('Hub grant gate over HTTP', () => {
     expect(v3Requests).toEqual([]);
     expect(grantRequests).toEqual([]);
     expect(v1Requests).toEqual(['DELETE /api/v1/marketplace/developers/companies/3']);
+  });
+});
+
+describe('refusedTokenChallenge', () => {
+  test.each([
+    [
+      'https://mcp.alteg.io/integrations-hub',
+      'mcp.alteg.io',
+      'https://mcp.alteg.io/.well-known/oauth-protected-resource/integrations-hub',
+    ],
+    [
+      'https://mcp.alteg.io/integrations-hub/',
+      'mcp.alteg.io',
+      'https://mcp.alteg.io/.well-known/oauth-protected-resource/integrations-hub',
+    ],
+    [
+      'http://localhost:8094',
+      'localhost:8094',
+      'http://localhost:8094/.well-known/oauth-protected-resource',
+    ],
+  ])('for %s names realm %s and %s', (base, realm, metadata) => {
+    expect(refusedTokenChallenge(base)).toBe(
+      `Bearer realm="${realm}", error="invalid_token", resource_metadata="${metadata}", error_description="Sign in with Altegio again"`
+    );
+  });
+
+  test('the default public address is the production Hub route', () => {
+    expect(loadConfig({}).MCP_PUBLIC_BASE_URL).toBe('https://mcp.alteg.io/integrations-hub');
   });
 });

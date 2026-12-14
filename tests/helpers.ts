@@ -11,6 +11,7 @@ export const testConfig: Config = {
   ALTEGIO_API_BASE: 'https://api.example.test/api/v1',
   ALTEGIO_API_V3_BASE: 'https://api.example.test/api/v3',
   ALTEGIO_APP_BASE: 'https://app.example.test',
+  MCP_PUBLIC_BASE_URL: 'https://mcp.example.test/integrations-hub',
   PORT: 8094,
   MCP_HTTP_HOST: '127.0.0.1',
   MCP_HTTP_ALLOWED_HOSTS: 'localhost',
