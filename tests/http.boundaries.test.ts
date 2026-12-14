@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { feedbackLog } from '../src/feedback.js';
 import { loadConfig } from '../src/config.js';
 import { createApp, refusedTokenChallenge } from '../src/http-server.js';
@@ -152,8 +155,12 @@ describe('Hub grant gate over HTTP', () => {
   const grantRequests: string[] = [];
   const GRANT_URL = `${new URL(testConfig.ALTEGIO_API_V3_BASE).origin}/oauth/accessible-resources`;
 
-  async function start(flag: boolean): Promise<void> {
-    created = createApp({ ...testConfig, INTEGRATIONS_HUB_REQUIRE_HUB_GRANT: flag });
+  async function start(flag: boolean, stateDirectory?: string): Promise<void> {
+    created = createApp({
+      ...testConfig,
+      INTEGRATIONS_HUB_REQUIRE_HUB_GRANT: flag,
+      ...(stateDirectory ? { INTEGRATIONS_HUB_MCP_STATE_DIR: stateDirectory } : {}),
+    });
     server = created.app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
@@ -390,7 +397,24 @@ describe('Hub grant gate over HTTP', () => {
   });
 
   test('creating a v3 application asks the user nothing, even on a host that can answer', async () => {
-    await start(false);
+    const stateDirectory = await mkdtemp(join(tmpdir(), 'hub-no-question-'));
+    await start(false, stateDirectory);
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const refusing = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const target = String(input);
+      if (!target.startsWith(testConfig.ALTEGIO_API_V3_BASE)) return refusing(input, init);
+      const method = init?.method ?? 'GET';
+      v3Requests.push(`${method} ${new URL(target).pathname.replace('/api/v3', '')}`);
+      return new Response(
+        JSON.stringify(
+          method === 'POST'
+            ? { id: 48, object: 'marketplace_app', title: 'Smart Reminders' }
+            : { object: 'list', data: [], has_more: false, next_cursor: null }
+        ),
+        { status: method === 'POST' ? 201 : 200, headers: { 'content-type': 'application/json' } }
+      );
+    });
     const opened = await fetch(url, {
       method: 'POST',
       headers,
@@ -444,14 +468,29 @@ describe('Hub grant gate over HTTP', () => {
       const messages: unknown[] = [];
       for await (const message of sseMessages(stream)) messages.push(message);
       expect(messages).toHaveLength(1);
-      expect(messages[0]).toMatchObject({ id: 2 });
       expect(messages[0]).not.toHaveProperty('method');
-      expect(v3Requests.map((line) => line.split(' ').slice(0, 2).join(' '))).toContain(
-        'GET /developers/3/marketplace_apps'
-      );
+      expect(messages[0]).toMatchObject({
+        id: 2,
+        result: {
+          structuredContent: {
+            ok: true,
+            applied: true,
+            operation: 'v3_create_app',
+            data: {
+              id: 48,
+              developer_hub_url: `${testConfig.ALTEGIO_APP_BASE}/developer_hub/3/apps/48`,
+            },
+          },
+        },
+      });
+      expect(v3Requests).toEqual([
+        'GET /developers/3/marketplace_apps',
+        'POST /developers/3/marketplace_apps',
+      ]);
     } finally {
       clearTimeout(timer);
       abort.abort();
+      await rm(stateDirectory, { recursive: true, force: true });
     }
   });
 

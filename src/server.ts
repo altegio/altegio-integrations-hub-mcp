@@ -58,7 +58,7 @@ const resources = [
     name: 'integrations_hub_safe_e2e',
     title: 'Safe draft-to-install workflow',
     description:
-      'A plan-first end-to-end recipe for creating, configuring, installing, activating, checking, updating, and uninstalling a draft.',
+      'A plan-first end-to-end recipe for configuring, installing, activating, checking, updating, and uninstalling an existing draft v1 application.',
     file: 'safe-e2e.md',
   },
   {
@@ -220,7 +220,7 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
       {
         name: 'integrations_hub_safe_draft_rollout',
         description:
-          'Drive a safe draft application rollout with plan/apply checkpoints and final cleanup.',
+          'Drive a safe rollout of an existing draft v1 application with plan/apply checkpoints and final cleanup.',
         arguments: [
           { name: 'partner_id', description: 'Developer account ID', required: true },
           { name: 'location_id', description: 'Dedicated test location ID', required: true },
@@ -249,7 +249,7 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
           role: 'user',
           content: {
             type: 'text',
-            text: `Use developer account ${partnerId} and dedicated test location ${locationId}. Read altegio://integrations-hub/safe-e2e, inspect current accounts/metadata/rights, and run every mutation with mode=plan before mode=apply. Keep the app non-public/draft, request minimum permissions, verify pending/active state and callbacks, update one reversible field, verify again, then only uninstall if I explicitly provide the tool's exact confirmation phrase. Submit for human moderation when ready; this public MCP cannot publish or moderate applications.`,
+            text: `Use developer account ${partnerId} and dedicated test location ${locationId}. Read altegio://integrations-hub/safe-e2e, inspect current accounts/metadata/rights, ask me which existing draft v1 application to use (this server does not create v1 applications), and run every mutation with mode=plan before mode=apply. Keep the app non-public/draft, request minimum permissions, verify pending/active state and callbacks, update one reversible field, verify again, then only uninstall if I explicitly provide the tool's exact confirmation phrase. Submit for human moderation when ready; this public MCP cannot publish or moderate applications.`,
           },
         },
       ],
