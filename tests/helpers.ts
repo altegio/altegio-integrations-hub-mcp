@@ -48,6 +48,35 @@ export class FakeClient extends MarketplaceClient {
     return (resolved as V3Response | undefined) ?? { status: 200, body: {} };
   }
 
+  /** Answer of GET /oauth/accessible-resources: a value, a function per call, or an Error to throw. */
+  accessible: unknown = {
+    status: 200,
+    body: {
+      object: 'list',
+      data: [
+        {
+          object: 'accessible_resource',
+          type: 'developer_member',
+          id: 501,
+          name: 'Ivan Petrov',
+          main_chain_id: null,
+          scopes: ['marketplace_apps:read', 'marketplace_apps:write'],
+        },
+      ],
+    },
+  };
+  accessibleCalls = 0;
+
+  override async accessibleResources(): Promise<V3Response> {
+    this.accessibleCalls += 1;
+    const resolved =
+      typeof this.accessible === 'function'
+        ? (this.accessible as () => unknown)()
+        : this.accessible;
+    if (resolved instanceof Error) throw resolved;
+    return (await resolved) as V3Response;
+  }
+
   override async ownedApplications(partnerId: number): Promise<Array<Record<string, unknown>>> {
     void partnerId;
     return this.applications;

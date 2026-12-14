@@ -271,3 +271,30 @@ describe('MarketplaceClient v3 lane', () => {
     });
   });
 });
+
+describe('accessibleResources', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  test.each([
+    ['https://api.example.test/api/v3', 'https://api.example.test/oauth/accessible-resources'],
+    ['https://api.example.test/api/v3/', 'https://api.example.test/oauth/accessible-resources'],
+    [
+      'https://wt.altegio.local:8443/api/v3',
+      'https://wt.altegio.local:8443/oauth/accessible-resources',
+    ],
+  ])('with the v3 base %s the list is asked at %s', async (base, expected) => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ object: 'list', data: [] })));
+    const client = new MarketplaceClient({ ...testConfig, ALTEGIO_API_V3_BASE: base });
+    const answer = await runWithContext({ userToken: 'ag_at_x' }, () =>
+      client.accessibleResources()
+    );
+    expect(answer).toMatchObject({ status: 200, body: { object: 'list', data: [] } });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(String(url)).toBe(expected);
+    expect(init).toMatchObject({ method: 'GET', redirect: 'manual' });
+    expect(new Headers(init!.headers).get('authorization')).toBe('Bearer ag_at_x');
+  });
+});

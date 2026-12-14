@@ -9,7 +9,9 @@ import { loadConfig, type Config } from './config.js';
 import { parseRequestContext, runWithContext } from './context.js';
 import { createServer } from './server.js';
 import { MarketplaceClient } from './client.js';
-import { HubGrantGate } from './hub-grant.js';
+import { MarketplaceError } from './errors.js';
+import { FEEDBACK_TOOL } from './feedback.js';
+import { HubGrantGate, SIGN_IN_EXPIRED } from './hub-grant.js';
 import { HttpSessionBudget, type HttpSessionLease } from './http-sessions.js';
 import { requestGuards } from './http-guards.js';
 
@@ -52,6 +54,17 @@ function rejectSessionlessRequest(response: express.Response, sessionId: string 
     error: { code: -32000, message: 'Bad Request: Missing session ID' },
     id: null,
   });
+}
+
+/** A single tools/call of any tool the Hub grant gate covers. */
+function isGatedToolCall(body: unknown): boolean {
+  const message = body as { method?: unknown; params?: { name?: unknown } } | null;
+  return (
+    !!message &&
+    !Array.isArray(message) &&
+    message.method === 'tools/call' &&
+    message.params?.name !== FEEDBACK_TOOL
+  );
 }
 
 export function createApp(
@@ -109,13 +122,36 @@ export function createApp(
     }
     const lease = leases.get(transport);
     retainForResponse(lease, response);
+    const context = parseRequestContext(request.headers);
+    if (hubGrantGate && context.userToken && isGatedToolCall(request.body)) {
+      // Fetched here, before the transport answers 200: only an HTTP 401 makes the host refresh
+      // its token. The tool call reuses this answer instead of asking again.
+      const grant = hubGrantGate.scopes(context.userToken);
+      const refusal: unknown = await grant.then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      if (refusal instanceof MarketplaceError && refusal.status === 401) {
+        response.setHeader(
+          'WWW-Authenticate',
+          'Bearer error="invalid_token", error_description="The access token expired or was revoked"'
+        );
+        response.status(401).json({
+          jsonrpc: '2.0',
+          id: requestId,
+          error: { code: -32001, message: SIGN_IN_EXPIRED },
+        });
+        return;
+      }
+      context.hubGrant = grant;
+    }
     try {
       // A local stdio credential must never become the fallback identity of an HTTP caller.
       if (initializing)
         await createServer({ ...config, ALTEGIO_USER_TOKEN: undefined }, { hubGrantGate }).connect(
           transport
         );
-      await runWithContext(parseRequestContext(request.headers), () =>
+      await runWithContext(context, () =>
         transport!.handleRequest(request, response, request.body)
       );
       if (initializing && !transport.sessionId) {

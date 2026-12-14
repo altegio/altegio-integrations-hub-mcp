@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto';
 import type { MarketplaceClient } from './client.js';
-import { requestContext } from './context.js';
+import { requestContext, runWithContext } from './context.js';
 import { MarketplaceError } from './errors.js';
 
 export type GrantNeed = 'read' | 'write';
@@ -8,10 +7,13 @@ export type GrantNeed = 'read' | 'write';
 const NO_ACCESS =
   'This connection has no Integrations Hub access. Sign in again through the Integrations Hub MCP server.';
 const READ_ONLY = 'This connection can read the Integrations Hub but cannot change it.';
-// API ids are 32-bit; a larger JS number can render as "1e+21", which the API refuses before scopes.
-const MAX_API_ID = 2_147_483_647;
-const WRITES_OFF =
-  'Integrations Hub changes are switched off on this server: the API accepted the empty request this server uses to check write access. Tell the server operator.';
+export const SIGN_IN_EXPIRED =
+  'The Altegio sign-in of this connection has expired or was withdrawn. Sign in again through the Integrations Hub MCP server.';
+const HUB_RESOURCE = 'developer_member';
+const SCOPE: Record<GrantNeed, string> = {
+  read: 'marketplace_apps:read',
+  write: 'marketplace_apps:write',
+};
 
 /** Only a timeout, rate limit, server error or network failure is worth retrying. */
 function transient(error: unknown): boolean {
@@ -45,127 +47,76 @@ function unverified(error: unknown): MarketplaceError {
   );
 }
 
+/** The Hub scopes of the list, or undefined when the body is not the list this server expects. */
+function hubScopes(body: unknown): Set<string> | undefined {
+  const list = body as { object?: unknown; data?: unknown } | null;
+  if (!list || list.object !== 'list' || !Array.isArray(list.data)) return undefined;
+  const scopes = new Set<string>();
+  for (const item of list.data as unknown[]) {
+    const resource = item as { type?: unknown; scopes?: unknown } | null;
+    if (resource?.type !== HUB_RESOURCE || !Array.isArray(resource.scopes)) continue;
+    for (const scope of resource.scopes) {
+      if (typeof scope === 'string') scopes.add(scope);
+    }
+  }
+  return scopes;
+}
+
 /**
  * Proves, per HTTP tool call, that the caller's token carries the Integrations Hub grant, for the v1
- * and the v3 tools alike.
+ * and the v3 tools alike. The API lists the grant in GET /oauth/accessible-resources; the answer is
+ * never kept, so a withdrawn grant stops the very next call. Each need is one scope, as the API's
+ * own gate judges it: a write scope does not stand in for the read scope.
  */
 export class HubGrantGate {
-  private readonly ttlMs: number;
-  private readonly maxEntries: number;
-  private readonly now: () => number;
-  private readonly granted = new Map<string, number>();
-  // Set once the write probe is ever accepted: sending it again could create an app per call.
-  private writesOff = false;
+  private readonly inFlight = new Map<string, Promise<Set<string>>>();
 
-  constructor(
-    private readonly client: Pick<MarketplaceClient, 'requestV3'>,
-    options: { ttlMs?: number; maxEntries?: number; now?: () => number } = {}
-  ) {
-    this.ttlMs = options.ttlMs ?? 120_000;
-    this.maxEntries = options.maxEntries ?? 1000;
-    this.now = options.now ?? Date.now;
-  }
+  constructor(private readonly client: Pick<MarketplaceClient, 'accessibleResources'>) {}
 
-  async assert(need: GrantNeed, probeAccountId?: number): Promise<void> {
+  async assert(need: GrantNeed): Promise<void> {
     const token = requestContext()?.userToken;
     if (!token)
       throw new MarketplaceError('An Altegio user token is required for this operation.', 401);
-    const fingerprint = createHash('sha256').update(token).digest('hex');
-
-    if (!this.cached(`${fingerprint}:read`)) {
-      await this.probeRead();
-      this.remember(`${fingerprint}:read`);
-    }
-    if (need === 'read') return;
-    if (this.writesOff) throw new MarketplaceError(WRITES_OFF, 500);
-    if (this.cached(`${fingerprint}:write`)) return;
-    await this.probeWrite(
-      Number.isInteger(probeAccountId) && probeAccountId! >= 1 && probeAccountId! <= MAX_API_ID
-        ? probeAccountId!
-        : 1
+    const scopes = await (requestContext()?.hubGrant ?? this.scopes(token));
+    if (scopes.has(SCOPE[need])) return;
+    throw new MarketplaceError(
+      need === 'write' && scopes.has(SCOPE.read) ? READ_ONLY : NO_ACCESS,
+      403
     );
-    this.remember(`${fingerprint}:write`);
-  }
-
-  private async probeRead(): Promise<void> {
-    let answer: { status: number; body: unknown };
-    try {
-      answer = await this.client.requestV3('/marketplace_app_scopes', { redirect: 'manual' });
-    } catch (error) {
-      if (
-        error instanceof MarketplaceError &&
-        (error.status === 401 ||
-          error.status === 404 ||
-          (error.status === 403 && error.problem?.code === 'missing_scope'))
-      )
-        throw new MarketplaceError(NO_ACCESS, 403);
-      throw unverified(error);
-    }
-    const catalog = answer.body as { object?: unknown } | null;
-    if (answer.status !== 200 || catalog?.object !== 'scope_catalog')
-      throw new MarketplaceError(
-        `Could not confirm Integrations Hub access: the API answered ${answer.status} without the scope catalog.`,
-        403
-      );
   }
 
   /**
-   * An empty create can never succeed (title is required). The v3 gate checks the scope before
-   * account membership, so 422 (member) and 404 resource_not_found (not a member) both prove the
-   * write scope. The account id is always a decimal 1..2^31-1: any other path segment gets a 404
-   * before the scope check.
+   * The Hub scopes of a token. Calls of one token that overlap share one request; nothing outlives
+   * it. A token the API no longer accepts is rejected with status 401.
    */
-  private async probeWrite(accountId: number): Promise<void> {
-    let error: unknown;
-    let accepted: { status: number; body: unknown } | undefined;
+  scopes(token: string): Promise<Set<string>> {
+    const running = this.inFlight.get(token);
+    if (running) return running;
+    // Without the caller's abort signal: a cancelled call must not fail the calls sharing this request.
+    const request = runWithContext({ userToken: token }, () => this.load()).finally(() =>
+      this.inFlight.delete(token)
+    );
+    this.inFlight.set(token, request);
+    return request;
+  }
+
+  private async load(): Promise<Set<string>> {
+    let answer: { status: number; body: unknown };
     try {
-      accepted = await this.client.requestV3(`/developers/${accountId}/marketplace_apps`, {
-        method: 'POST',
-        body: {},
-        redirect: 'manual',
-      });
-    } catch (caught) {
-      error = caught;
+      answer = await this.client.accessibleResources();
+    } catch (error) {
+      if (error instanceof MarketplaceError && error.status === 401)
+        throw new MarketplaceError(SIGN_IN_EXPIRED, 401, undefined, {
+          requestId: error.requestId,
+        });
+      throw unverified(error);
     }
-    if (accepted) {
-      this.writesOff = true;
-      const id = (accepted.body as { id?: unknown } | undefined)?.id;
-      process.stderr.write(
-        `${JSON.stringify({
-          event: 'hub_grant_write_probe_accepted',
-          severity: 'ERROR',
-          account_id: accountId,
-          status: accepted.status,
-          ...(typeof id === 'number' || typeof id === 'string' ? { marketplace_app_id: id } : {}),
-        })}\n`
+    const scopes = answer.status === 200 ? hubScopes(answer.body) : undefined;
+    if (!scopes)
+      throw new MarketplaceError(
+        `Could not confirm Integrations Hub access: the API answered ${answer.status} without the list of accessible resources.`,
+        502
       );
-      throw new MarketplaceError(WRITES_OFF, 500);
-    }
-    if (!(error instanceof MarketplaceError)) throw unverified(error);
-    if (
-      error.status === 422 ||
-      (error.status === 404 && error.problem?.code === 'resource_not_found')
-    )
-      return;
-    if (error.status === 403 && error.problem?.code === 'missing_scope')
-      throw new MarketplaceError(READ_ONLY, 403);
-    if (error.status === 401) throw new MarketplaceError(NO_ACCESS, 403);
-    throw unverified(error);
-  }
-
-  private cached(key: string): boolean {
-    const expiresAt = this.granted.get(key);
-    if (expiresAt === undefined) return false;
-    if (expiresAt > this.now()) return true;
-    this.granted.delete(key);
-    return false;
-  }
-
-  private remember(key: string): void {
-    this.granted.delete(key);
-    this.granted.set(key, this.now() + this.ttlMs);
-    while (this.granted.size > this.maxEntries) {
-      this.granted.delete(this.granted.keys().next().value!);
-    }
+    return scopes;
   }
 }

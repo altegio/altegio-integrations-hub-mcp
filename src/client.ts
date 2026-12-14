@@ -137,8 +137,21 @@ export class MarketplaceClient {
 
   /** Public API v3: the caller's own token is the only credential, and errors are problem+json. */
   async requestV3(path: string, options: V3RequestOptions): Promise<V3Response> {
+    return this.sendV3(this.url(this.config.ALTEGIO_API_V3_BASE, path, options.query), options);
+  }
+
+  /**
+   * What the caller's token can reach: Locations, chains and the Integrations Hub grant. The route
+   * is on the API host itself, outside /api/v3. A redirect is returned as an error, not followed.
+   */
+  async accessibleResources(): Promise<V3Response> {
+    return this.sendV3(new URL('/oauth/accessible-resources', this.config.ALTEGIO_API_V3_BASE), {
+      redirect: 'manual',
+    });
+  }
+
+  private async sendV3(url: URL, options: V3RequestOptions): Promise<V3Response> {
     const method = options.method ?? 'GET';
-    const url = this.url(this.config.ALTEGIO_API_V3_BASE, path, options.query);
     const headers: Record<string, string> = {
       Accept: 'application/json',
       Authorization: `Bearer ${this.requireUserToken()}`,

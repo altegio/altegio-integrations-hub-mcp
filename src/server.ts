@@ -147,18 +147,19 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
     const args = request.params.arguments ?? {};
     const gate = extra.http?.req && spec.name !== FEEDBACK_TOOL ? hubGrantGate : undefined;
     try {
+      const received = requestContext();
+      const caller = extra.http?.req
+        ? parseRequestContext(Object.fromEntries(extra.http.req.headers))
+        : received;
       const done = await runWithContext(
         {
-          ...(extra.http?.req
-            ? parseRequestContext(Object.fromEntries(extra.http.req.headers))
-            : requestContext()),
+          ...caller,
+          // The grant the HTTP layer fetched for this same request and token, never another's.
+          hubGrant: received?.userToken === caller?.userToken ? received?.hubGrant : undefined,
           signal: extra.mcpReq.signal,
         },
         async () => {
-          await gate?.assert(
-            !spec.readOnly && args.mode === 'apply' ? 'write' : 'read',
-            typeof args.partner_id === 'number' ? args.partner_id : undefined
-          );
+          await gate?.assert(!spec.readOnly && args.mode === 'apply' ? 'write' : 'read');
           await confirmAppVersion(server, spec.name, args, extra);
           return spec.handler(args, { correlation: callCorrelation(server, extra) });
         }

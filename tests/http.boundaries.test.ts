@@ -148,6 +148,8 @@ describe('Hub grant gate over HTTP', () => {
   };
   const v1Requests: string[] = [];
   const v3Requests: string[] = [];
+  const grantRequests: string[] = [];
+  const GRANT_URL = `${new URL(testConfig.ALTEGIO_API_V3_BASE).origin}/oauth/accessible-resources`;
 
   async function start(flag: boolean): Promise<void> {
     created = createApp({ ...testConfig, INTEGRATIONS_HUB_REQUIRE_HUB_GRANT: flag });
@@ -159,16 +161,44 @@ describe('Hub grant gate over HTTP', () => {
   beforeEach(() => {
     v1Requests.length = 0;
     v3Requests.length = 0;
+    grantRequests.length = 0;
     const nativeFetch = globalThis.fetch;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const target = String(input);
       const authorization = new Headers(init?.headers).get('authorization') ?? '';
+      const canWrite = authorization === 'Bearer ag_at_rw';
+      if (target === GRANT_URL) {
+        grantRequests.push(`${init?.method ?? 'GET'} ${authorization}`);
+        if (authorization === 'Bearer ag_at_expired')
+          return new Response(
+            JSON.stringify({ title: 'Invalid token', status: 401, code: 'invalid_token' }),
+            { status: 401, headers: { 'content-type': 'application/problem+json' } }
+          );
+        return new Response(
+          JSON.stringify({
+            object: 'list',
+            data: [
+              {
+                object: 'accessible_resource',
+                type: 'location',
+                id: 12,
+                scopes: ['bookings:read'],
+              },
+              {
+                object: 'accessible_resource',
+                type: 'developer_member',
+                id: 501,
+                scopes: canWrite
+                  ? ['marketplace_apps:read', 'marketplace_apps:write']
+                  : ['marketplace_apps:read'],
+              },
+            ],
+          })
+        );
+      }
       if (target.startsWith(testConfig.ALTEGIO_API_V3_BASE)) {
         const path = new URL(target).pathname.replace('/api/v3', '');
         v3Requests.push(`${init?.method ?? 'GET'} ${path} ${authorization}`);
-        if (path === '/marketplace_app_scopes')
-          return new Response(JSON.stringify({ object: 'scope_catalog', groups: [] }));
-        const canWrite = authorization === 'Bearer ag_at_rw';
         return new Response(
           JSON.stringify({
             type: 'about:blank',
@@ -252,10 +282,8 @@ describe('Hub grant gate over HTTP', () => {
     );
     expect(text).toContain('can read the Integrations Hub but cannot change it');
     expect(v1Requests).toEqual([]);
-    expect(v3Requests.map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual([
-      'GET /marketplace_app_scopes',
-      'POST /developers/3/marketplace_apps',
-    ]);
+    expect(v3Requests).toEqual([]);
+    expect(grantRequests).toEqual(['GET Bearer ag_at_read']);
   });
 
   test('plan mode of a write tool needs only the read grant', async () => {
@@ -267,9 +295,8 @@ describe('Hub grant gate over HTTP', () => {
       deleteAccount('plan')
     );
     expect(text).toContain('"applied": false');
-    expect(v3Requests.map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual([
-      'GET /marketplace_app_scopes',
-    ]);
+    expect(v3Requests).toEqual([]);
+    expect(grantRequests).toEqual(['GET Bearer ag_at_read']);
   });
 
   test('two callers on one session are gated by their own tokens', async () => {
@@ -294,12 +321,71 @@ describe('Hub grant gate over HTTP', () => {
     expect(v1Requests).toEqual(['DELETE /api/v1/marketplace/developers/companies/3']);
   });
 
-  test('a grant proven in one session is reused by another session of the same caller', async () => {
+  test.each([
+    ['a read tool', 'integrations_hub_list_developer_accounts', {}],
+    ['a write tool in apply', 'integrations_hub_delete_developer_account', deleteAccount('apply')],
+  ])(
+    'a token the API no longer accepts gets HTTP 401 on %s, so the host refreshes it',
+    async (_label, name, args) => {
+      await start(true);
+      const sessionId = await session();
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'mcp-session-id': sessionId,
+          'x-altegio-user-token': 'ag_at_expired',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 7,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        }),
+      });
+      expect(response.status).toBe(401);
+      expect(response.headers.get('www-authenticate')).toBe(
+        'Bearer error="invalid_token", error_description="The access token expired or was revoked"'
+      );
+      expect(await response.json()).toEqual({
+        jsonrpc: '2.0',
+        id: 7,
+        error: { code: -32001, message: expect.stringContaining('has expired or was withdrawn') },
+      });
+      expect(grantRequests).toEqual(['GET Bearer ag_at_expired']);
+      expect(v1Requests).toEqual([]);
+      // The session survives: the refreshed token works on it at once.
+      const text = await call(
+        sessionId,
+        'ag_at_read',
+        'integrations_hub_list_developer_accounts',
+        {}
+      );
+      expect(text).toContain('"success": true');
+    }
+  );
+
+  test('a token the API no longer accepts still reaches the feedback tool and the tool list', async () => {
     await start(true);
+    const sessionId = await session();
+    const listed = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'mcp-session-id': sessionId, 'x-altegio-user-token': 'ag_at_expired' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'tools/list' }),
+    });
+    expect(listed.status).toBe(200);
+    await listed.text();
+    expect(grantRequests).toEqual([]);
+  });
+
+  test('every tool call asks for the grant again, in the same session or another', async () => {
+    await start(true);
+    const sessionId = await session();
+    await call(sessionId, 'ag_at_read', 'integrations_hub_list_developer_accounts', {});
+    await call(sessionId, 'ag_at_read', 'integrations_hub_list_developer_accounts', {});
     await call(await session(), 'ag_at_read', 'integrations_hub_list_developer_accounts', {});
-    await call(await session(), 'ag_at_read', 'integrations_hub_list_developer_accounts', {});
-    expect(v3Requests).toHaveLength(1);
-    expect(v1Requests).toHaveLength(2);
+    expect(grantRequests).toHaveLength(3);
+    expect(v1Requests).toHaveLength(3);
   });
 
   test('the version question reaches a host that only POSTs, on the stream of its own call', async () => {
@@ -398,9 +484,10 @@ describe('Hub grant gate over HTTP', () => {
     expect(text).toMatch(/^Recorded bug report fb_[0-9a-f]{12} /);
     expect(logged).toHaveLength(1);
     expect(v3Requests).toEqual([]);
+    expect(grantRequests).toEqual([]);
   });
 
-  test('with the flag off no probe is sent', async () => {
+  test('with the flag off the grant is not asked', async () => {
     await start(false);
     await call(
       await session(),
@@ -409,6 +496,7 @@ describe('Hub grant gate over HTTP', () => {
       deleteAccount('apply')
     );
     expect(v3Requests).toEqual([]);
+    expect(grantRequests).toEqual([]);
     expect(v1Requests).toEqual(['DELETE /api/v1/marketplace/developers/companies/3']);
   });
 });
