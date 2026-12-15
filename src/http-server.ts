@@ -68,14 +68,11 @@ export function refusedTokenChallenge(publicBaseUrl: string): string {
 }
 
 /** A single tools/call of any tool the Hub grant gate covers. */
+/** True for one message or a batch that holds a tool call other than the feedback tool. */
 function isGatedToolCall(body: unknown): boolean {
+  if (Array.isArray(body)) return body.some(isGatedToolCall);
   const message = body as { method?: unknown; params?: { name?: unknown } } | null;
-  return (
-    !!message &&
-    !Array.isArray(message) &&
-    message.method === 'tools/call' &&
-    message.params?.name !== FEEDBACK_TOOL
-  );
+  return !!message && message.method === 'tools/call' && message.params?.name !== FEEDBACK_TOOL;
 }
 
 export function createApp(

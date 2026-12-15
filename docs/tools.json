@@ -2298,7 +2298,7 @@
     "name": "integrations_hub_v3_submit_publication",
     "description": "Plan or submit the marketplace card of a v3 application for moderation. After submission country_ids can no longer change. When the card is incomplete the result lists the readiness sections with the issues to fix. Apply requires the exact confirmation phrase shown by plan.",
     "readOnly": false,
-    "destructive": false,
+    "destructive": true,
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2333,7 +2333,7 @@
     "name": "integrations_hub_v3_update_app",
     "description": "Plan or change a v3 marketplace application with a merge patch: title, description, capabilities, setup page, setup mode and webhook address. A field set to null is cleared; an omitted field is kept. Changing the setup page or webhook address affects every installed business, so that apply requires the exact confirmation phrase shown by plan. Scopes change only through integrations_hub_v3_replace_app_scopes.",
     "readOnly": false,
-    "destructive": false,
+    "destructive": true,
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2422,7 +2422,7 @@
     "name": "integrations_hub_v3_update_publication",
     "description": "Plan or change the marketplace card of a v3 application with a merge patch; a field set to null is cleared. Category and country ids come from integrations_hub_get_catalog_metadata; country_ids cannot change after the card was submitted. Card translations and the logo upload are done in the Developer Hub; this server cannot change them.",
     "readOnly": false,
-    "destructive": false,
+    "destructive": true,
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",

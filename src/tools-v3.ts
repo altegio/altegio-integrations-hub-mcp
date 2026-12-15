@@ -120,6 +120,12 @@ function hint(error: MarketplaceError): string | undefined {
   return undefined;
 }
 
+/** A 4xx answer other than 408: the API read the request and did not carry it out. */
+function isDefiniteRefusal(error: unknown): boolean {
+  const status = error instanceof MarketplaceError ? error.status : undefined;
+  return status !== undefined && status >= 400 && status < 500 && status !== 408;
+}
+
 function withHint(error: unknown): unknown {
   if (!(error instanceof MarketplaceError)) return error;
   const sentence = hint(error);
@@ -241,7 +247,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
         const operation = 'v3_create_app';
         const path = `/developers/${partner_id}/marketplace_apps`;
         if (applyMode === 'plan') return planned({ operation, method: 'POST', path, body: app });
-        const key = `${operation}:${idempotency_key}`;
+        const key = `${operation}:${partner_id}:${idempotency_key}`;
         const fingerprint = idempotency.fingerprint({ partner_id, app });
         return idempotency.withLock(key, async () => {
           // A stored result is private to the account: prove the caller still belongs to it.
@@ -272,7 +278,14 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
                 : 'An earlier create with this idempotency_key never recorded its outcome, so it may have created the application. This account has more applications than the search reads (10,000), so possible_matches may miss it: check the newest applications in the Developer Hub before creating it again.',
             };
           }
-          const created = await v3(path, { method: 'POST', body: app });
+          let created: V3Response;
+          try {
+            created = await v3(path, { method: 'POST', body: app });
+          } catch (error) {
+            // The API refused the request, so nothing was created and the key is free to retry.
+            if (isDefiniteRefusal(error)) await idempotency.release(key, fingerprint);
+            throw error;
+          }
           await idempotency.put(key, fingerprint, created.body);
           return bodyResult(operation, withHubUrl(partner_id, created.body));
         });
@@ -295,7 +308,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
             ),
         })
         .strict(),
-      {},
+      { destructive: true },
       async ({ mode: applyMode, partner_id, marketplace_app_id, patch, confirmation }) => {
         const operation = 'v3_update_app';
         const path = appPath(partner_id, marketplace_app_id);
@@ -407,7 +420,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
           patch: publicationFields.describe('Merge patch of the card'),
         })
         .strict(),
-      {},
+      { destructive: true },
       async ({ mode: applyMode, partner_id, marketplace_app_id, patch }) => {
         const operation = 'v3_update_publication';
         const path = `${appPath(partner_id, marketplace_app_id)}/publication`;
@@ -434,7 +447,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
             .describe('Exact phrase shown by plan mode and required by apply mode'),
         })
         .strict(),
-      {},
+      { destructive: true },
       async ({ mode: applyMode, partner_id, marketplace_app_id, confirmation }) => {
         const operation = 'v3_submit_publication';
         const publicationPath = `${appPath(partner_id, marketplace_app_id)}/publication`;

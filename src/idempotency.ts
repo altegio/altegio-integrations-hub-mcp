@@ -107,6 +107,21 @@ export class IdempotencyStore {
     await this.syncDirectory();
   }
 
+  /** Drops a reservation whose write is known not to have happened; a recorded result stays. */
+  async release(key: string, fingerprint: string): Promise<void> {
+    const target = this.file(key);
+    let entry: Entry;
+    try {
+      entry = JSON.parse(await readFile(target, 'utf8')) as Entry;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    if (entry.state !== 'pending' || entry.fingerprint !== fingerprint) return;
+    await rm(target, { force: true });
+    await this.syncDirectory();
+  }
+
   async put(key: string, fingerprint: string, result: unknown): Promise<void> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const target = this.file(key);

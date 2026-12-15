@@ -464,6 +464,64 @@ describe('v3 write tools', () => {
     expect(writes(client)).toHaveLength(1);
   });
 
+  test('a create the API refused frees the key, so the corrected retry posts again', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set(
+      'POST /developers/3/marketplace_apps',
+      problem(422, 'validation_failed')
+    );
+    const target = named(client, 'integrations_hub_v3_create_app');
+    await expect(target.handler(createInput)).rejects.toMatchObject({ status: 422 });
+    client.v3Responses.set('POST /developers/3/marketplace_apps', {
+      status: 201,
+      body: { id: 48, title: 'Smart Reminders', oauth_client: null },
+    });
+    await expect(target.handler(createInput)).resolves.toMatchObject({
+      ok: true,
+      applied: true,
+      data: { id: 48 },
+    });
+    expect(writes(client)).toHaveLength(2);
+  });
+
+  test.each([408, 500])(
+    'a create answered %i keeps the key reserved: the outcome is unknown',
+    async (status) => {
+      const client = new FakeClient();
+      client.v3Responses.set('POST /developers/3/marketplace_apps', problem(status, 'error'));
+      const target = named(client, 'integrations_hub_v3_create_app');
+      await expect(target.handler(createInput)).rejects.toMatchObject({ status });
+      await expect(target.handler(createInput)).resolves.toMatchObject({
+        ok: false,
+        outcome_unknown: true,
+      });
+      expect(writes(client)).toHaveLength(1);
+    }
+  );
+
+  test('the same idempotency_key in another developer account is a separate creation', async () => {
+    const client = new FakeClient();
+    const target = named(client, 'integrations_hub_v3_create_app');
+    await target.handler(createInput);
+    await expect(target.handler({ ...createInput, partner_id: 4 })).resolves.toMatchObject({
+      ok: true,
+      applied: true,
+    });
+    expect(writes(client).map((call) => call.path)).toEqual([
+      '/developers/3/marketplace_apps',
+      '/developers/4/marketplace_apps',
+    ]);
+  });
+
+  test.each([
+    'integrations_hub_v3_update_app',
+    'integrations_hub_v3_replace_app_scopes',
+    'integrations_hub_v3_update_publication',
+    'integrations_hub_v3_submit_publication',
+  ])('%s is marked destructive: it changes a live application or cannot be undone', (name) => {
+    expect(named(new FakeClient(), name).destructive).toBe(true);
+  });
+
   test('an interrupted create is reconciled against the list, never posted again', async () => {
     const client = new FakeClient();
     client.v3Responses.set('POST /developers/3/marketplace_apps', new TypeError('fetch failed'));
