@@ -8,6 +8,10 @@ import { isInitializeRequest } from '@modelcontextprotocol/server';
 import { loadConfig, type Config } from './config.js';
 import { parseRequestContext, runWithContext } from './context.js';
 import { createServer } from './server.js';
+import { MarketplaceClient } from './client.js';
+import { MarketplaceError } from './errors.js';
+import { FEEDBACK_TOOL } from './feedback.js';
+import { HubGrantGate, SIGN_IN_EXPIRED } from './hub-grant.js';
 import { HttpSessionBudget, type HttpSessionLease } from './http-sessions.js';
 import { requestGuards } from './http-guards.js';
 
@@ -52,6 +56,25 @@ function rejectSessionlessRequest(response: express.Response, sessionId: string 
   });
 }
 
+/**
+ * The challenge for a token the proxy passed and the API refused. It names the protected-resource
+ * document of the address the host connected to (RFC 9728), as the proxy's own challenge does, so
+ * the host refreshes the token or signs in again.
+ */
+export function refusedTokenChallenge(publicBaseUrl: string): string {
+  const base = new URL(publicBaseUrl);
+  const metadata = `${base.origin}/.well-known/oauth-protected-resource${base.pathname.replace(/\/+$/, '')}`;
+  return `Bearer realm="${base.host}", error="invalid_token", resource_metadata="${metadata}", error_description="Sign in with Altegio again"`;
+}
+
+/** A single tools/call of any tool the Hub grant gate covers. */
+/** True for one message or a batch that holds a tool call other than the feedback tool. */
+function isGatedToolCall(body: unknown): boolean {
+  if (Array.isArray(body)) return body.some(isGatedToolCall);
+  const message = body as { method?: unknown; params?: { name?: unknown } } | null;
+  return !!message && message.method === 'tools/call' && message.params?.name !== FEEDBACK_TOOL;
+}
+
 export function createApp(
   config: Config,
   options: { maxSessions?: number; idleTimeoutMs?: number } = {}
@@ -63,6 +86,9 @@ export function createApp(
     options.idleTimeoutMs
   );
   const leases = new WeakMap<NodeStreamableHTTPServerTransport, HttpSessionLease>();
+  const hubGrantGate = config.INTEGRATIONS_HUB_REQUIRE_HUB_GRANT
+    ? new HubGrantGate(new MarketplaceClient({ ...config, ALTEGIO_USER_TOKEN: undefined }))
+    : undefined;
   app.disable('x-powered-by');
   app.use('/mcp', requestGuards(config));
   app.use(express.json({ limit: '1mb' }));
@@ -104,11 +130,33 @@ export function createApp(
     }
     const lease = leases.get(transport);
     retainForResponse(lease, response);
+    const context = parseRequestContext(request.headers);
+    if (hubGrantGate && context.userToken && isGatedToolCall(request.body)) {
+      // Fetched here, before the transport answers 200: only an HTTP 401 makes the host refresh
+      // its token. The tool call reuses this answer instead of asking again.
+      const grant = hubGrantGate.scopes(context.userToken);
+      const refusal: unknown = await grant.then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      if (refusal instanceof MarketplaceError && refusal.status === 401) {
+        response.setHeader('WWW-Authenticate', refusedTokenChallenge(config.MCP_PUBLIC_BASE_URL));
+        response.status(401).json({
+          jsonrpc: '2.0',
+          id: requestId,
+          error: { code: -32001, message: SIGN_IN_EXPIRED },
+        });
+        return;
+      }
+      context.hubGrant = grant;
+    }
     try {
       // A local stdio credential must never become the fallback identity of an HTTP caller.
       if (initializing)
-        await createServer({ ...config, ALTEGIO_USER_TOKEN: undefined }).connect(transport);
-      await runWithContext(parseRequestContext(request.headers), () =>
+        await createServer({ ...config, ALTEGIO_USER_TOKEN: undefined }, { hubGrantGate }).connect(
+          transport
+        );
+      await runWithContext(context, () =>
         transport!.handleRequest(request, response, request.body)
       );
       if (initializing && !transport.sessionId) {

@@ -5,6 +5,8 @@ import { MarketplaceClient } from './client.js';
 import { IdempotencyStore } from './idempotency.js';
 import { MarketplaceError } from './errors.js';
 import { feedbackTool } from './feedback.js';
+import { buildV3Tools } from './tools-v3.js';
+import { VERSION_CHOICE } from './version-choice.js';
 import { planned, requireConfirmation } from './safety.js';
 import {
   hookSettingsMatchBody,
@@ -47,7 +49,7 @@ export interface ToolSpec {
   handler(input: unknown, call?: ToolCall): Promise<unknown>;
 }
 
-function tool<T extends z.ZodRawShape>(
+export function tool<T extends z.ZodRawShape>(
   name: string,
   description: string,
   schema: z.ZodObject<T>,
@@ -69,7 +71,7 @@ function tool<T extends z.ZodRawShape>(
   };
 }
 
-function bodyResult(operation: string, data: unknown): Record<string, unknown> {
+export function bodyResult(operation: string, data: unknown): Record<string, unknown> {
   return { ok: true, applied: true, operation, data };
 }
 
@@ -413,7 +415,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_create_application',
-      'Plan or create a draft Marketplace application. Creation is naturally idempotent by slug within the developer account.',
+      `Plan or create a draft Marketplace application. Creation is naturally idempotent by slug within the developer account. ${VERSION_CHOICE}`,
       z
         .object({ ...mutation, partner_id: positiveId, application: createApplicationPayload })
         .strict(),
@@ -1209,5 +1211,6 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
         };
       }
     ),
+    ...buildV3Tools({ client, idempotency, appBase: config.ALTEGIO_APP_BASE }),
   ];
 }

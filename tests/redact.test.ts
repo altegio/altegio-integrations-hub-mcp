@@ -15,4 +15,20 @@ describe('redactSecrets', () => {
       token_valid: true,
     });
   });
+
+  test('masks v3 client and webhook secrets at any depth but keeps their timestamps', () => {
+    expect(
+      redactSecrets({
+        oauth_client: { client_id: 'ag_client_1', client_secret: 'cs', secret_issued_at: 'x' },
+        data: [{ webhook: { secret: 'whsec_1' } }],
+      })
+    ).toEqual({
+      oauth_client: {
+        client_id: 'ag_client_1',
+        client_secret: '[REDACTED]',
+        secret_issued_at: 'x',
+      },
+      data: [{ webhook: { secret: '[REDACTED]' } }],
+    });
+  });
 });
