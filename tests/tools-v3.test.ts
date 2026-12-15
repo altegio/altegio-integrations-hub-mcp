@@ -177,7 +177,6 @@ describe('v3 write tools', () => {
   const createInput = {
     mode: 'apply',
     partner_id: 3,
-    app_version: 'v3',
     app,
     idempotency_key: 'create-smart-1',
   };
@@ -686,7 +685,7 @@ describe('v3 write tools', () => {
   });
 
   test.each([
-    ['app_version other than v3', { ...createInput, app_version: 'v1' }],
+    ['the removed app_version argument', { ...createInput, app_version: 'v3' }],
     ['unknown capability', { ...createInput, app: { title: 'Smart', capabilities: ['robot'] } }],
     ['short title', { ...createInput, app: { title: 'ab' } }],
     ['unknown app field', { ...createInput, app: { title: 'Smart', scopes: [] } }],

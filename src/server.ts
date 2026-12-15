@@ -25,7 +25,6 @@ import { HubGrantGate } from './hub-grant.js';
 import { redactSecrets } from './redact.js';
 import { logToolError } from './tool-error-log.js';
 import { buildTools, type ToolCall, type ToolSpec } from './tools.js';
-import { confirmAppVersion, VERSION_CHOICE } from './version-choice.js';
 import { parseRequestContext, requestContext, runWithContext } from './context.js';
 
 const currentDirectory = dirname(fileURLToPath(import.meta.url));
@@ -61,7 +60,7 @@ const resources = [
     name: 'integrations_hub_safe_e2e',
     title: 'Safe draft-to-install workflow',
     description:
-      'A plan-first end-to-end recipe for creating, configuring, installing, activating, checking, updating, and uninstalling a draft.',
+      'A plan-first end-to-end recipe for configuring, installing, activating, checking, updating, and uninstalling an existing draft v1 application.',
     file: 'safe-e2e.md',
   },
   {
@@ -128,8 +127,7 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
         prompts: { listChanged: false },
       },
       instructions:
-        'Automate an Altegio developer account and its Integrations Hub applications. Start with read tools and mode=plan. Developer Cabinet operations use the caller Altegio token. Partner actions verify application ownership. Marketplace administration, moderation decisions, publication, ranking, commissions, and special-offer management are intentionally outside this public MCP. Read altegio://integrations-hub/tool-boundaries before using restricted owner-facing surfaces. Report a bug or a missing capability of this server with feedback_submit (ids only, not user complaints). ' +
-        VERSION_CHOICE,
+        'Automate an Altegio developer account and its Integrations Hub applications. Start with read tools and mode=plan. Developer Cabinet operations use the caller Altegio token. Partner actions verify application ownership. Marketplace administration, moderation decisions, publication, ranking, commissions, and special-offer management are intentionally outside this public MCP. Read altegio://integrations-hub/tool-boundaries before using restricted owner-facing surfaces. Report a bug or a missing capability of this server with feedback_submit (ids only, not user complaints). New applications are v3: create them with integrations_hub_v3_create_app. This server no longer creates v1 applications; the v1 tools keep managing the existing ones.',
     }
   );
   const specs = buildTools(config).sort((left, right) => left.name.localeCompare(right.name));
@@ -162,7 +160,6 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
         },
         async () => {
           await gate?.assert(!spec.readOnly && args.mode === 'apply' ? 'write' : 'read');
-          await confirmAppVersion(server, spec.name, args, extra);
           return spec.handler(args, { correlation: callCorrelation(server, extra) });
         }
       );
@@ -231,7 +228,7 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
       {
         name: 'integrations_hub_safe_draft_rollout',
         description:
-          'Drive a safe draft application rollout with plan/apply checkpoints and final cleanup.',
+          'Drive a safe rollout of an existing draft v1 application with plan/apply checkpoints and final cleanup.',
         arguments: [
           { name: 'partner_id', description: 'Developer account ID', required: true },
           { name: 'location_id', description: 'Dedicated test location ID', required: true },
@@ -260,7 +257,7 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
           role: 'user',
           content: {
             type: 'text',
-            text: `Use developer account ${partnerId} and dedicated test location ${locationId}. Read altegio://integrations-hub/safe-e2e, inspect current accounts/metadata/rights, and run every mutation with mode=plan before mode=apply. Keep the app non-public/draft, request minimum permissions, verify pending/active state and callbacks, update one reversible field, verify again, then only uninstall if I explicitly provide the tool's exact confirmation phrase. Submit for human moderation when ready; this public MCP cannot publish or moderate applications.`,
+            text: `Use developer account ${partnerId} and dedicated test location ${locationId}. Read altegio://integrations-hub/safe-e2e, inspect current accounts/metadata/rights, ask me which existing draft v1 application to use (this server does not create v1 applications), and run every mutation with mode=plan before mode=apply. Keep the app non-public/draft, request minimum permissions, verify pending/active state and callbacks, update one reversible field, verify again, then only uninstall if I explicitly provide the tool's exact confirmation phrase. Submit for human moderation when ready; this public MCP cannot publish or moderate applications.`,
           },
         },
       ],
