@@ -17,11 +17,13 @@ import {
   FEEDBACK_TOOL,
   invitesFeedback,
   logSafeToken,
+  requestPrincipalKey,
   sessionLogId,
 } from './feedback.js';
 import { MarketplaceClient } from './client.js';
 import { HubGrantGate } from './hub-grant.js';
 import { redactSecrets } from './redact.js';
+import { logToolError } from './tool-error-log.js';
 import { buildTools, type ToolCall, type ToolSpec } from './tools.js';
 import { confirmAppVersion, VERSION_CHOICE } from './version-choice.js';
 import { parseRequestContext, requestContext, runWithContext } from './context.js';
@@ -146,11 +148,11 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
       );
     const args = request.params.arguments ?? {};
     const gate = extra.http?.req && spec.name !== FEEDBACK_TOOL ? hubGrantGate : undefined;
+    const received = requestContext();
+    const caller = extra.http?.req
+      ? parseRequestContext(Object.fromEntries(extra.http.req.headers))
+      : received;
     try {
-      const received = requestContext();
-      const caller = extra.http?.req
-        ? parseRequestContext(Object.fromEntries(extra.http.req.headers))
-        : received;
       const done = await runWithContext(
         {
           ...caller,
@@ -177,6 +179,12 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
       };
     } catch (error) {
       const result = redactSecrets(safeError(error)) as Record<string, unknown>;
+      logToolError(error, result, {
+        tool: spec.name,
+        mode: args.mode,
+        correlation: callCorrelation(server, extra),
+        principal: runWithContext(caller ?? {}, requestPrincipalKey),
+      });
       return {
         isError: true,
         content: [
