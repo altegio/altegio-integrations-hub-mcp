@@ -373,6 +373,37 @@ describe('Hub grant gate over HTTP', () => {
     }
   );
 
+  test('a batch holding a tool call gets the same HTTP 401 for a token the API no longer accepts', async () => {
+    await start(true);
+    const sessionId = await session();
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'mcp-session-id': sessionId,
+        'x-altegio-user-token': 'ag_at_expired',
+      },
+      body: JSON.stringify([
+        { jsonrpc: '2.0', id: 8, method: 'tools/list' },
+        {
+          jsonrpc: '2.0',
+          id: 9,
+          method: 'tools/call',
+          params: { name: 'integrations_hub_list_developer_accounts', arguments: {} },
+        },
+      ]),
+    });
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('resource_metadata=');
+    expect(await response.json()).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32001, message: expect.stringContaining('has expired or was withdrawn') },
+    });
+    expect(grantRequests).toEqual(['GET Bearer ag_at_expired']);
+    expect(v1Requests).toEqual([]);
+  });
+
   test('a token the API no longer accepts still reaches the feedback tool and the tool list', async () => {
     await start(true);
     const sessionId = await session();
@@ -478,7 +509,7 @@ describe('Hub grant gate over HTTP', () => {
             operation: 'v3_create_app',
             data: {
               id: 48,
-              developer_hub_url: `${testConfig.ALTEGIO_APP_BASE}/developer_hub/3/apps/48`,
+              developer_hub_url: `${testConfig.ALTEGIO_APP_BASE}/developer_hub/3/apps/48/installation_token`,
             },
           },
         },

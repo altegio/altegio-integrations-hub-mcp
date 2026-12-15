@@ -111,7 +111,7 @@ function callCorrelation(server: Server, extra: ServerContext): ToolCall['correl
 }
 
 export interface ServerOptions {
-  /** Shared across HTTP sessions so a grant proven once is cached for the whole process. */
+  /** Shared across HTTP sessions so overlapping calls of one token ask Altegio once. */
   hubGrantGate?: HubGrantGate;
 }
 

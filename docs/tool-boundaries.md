@@ -38,10 +38,11 @@ The v3 tools call API v3 with `Authorization: Bearer <user token>` and no partne
 - Creation needs an `idempotency_key`. `integrations_hub_v3_create_app` is the only tool that creates an application: this server no longer creates v1 applications.
 - `integrations_hub_v3_update_app` needs a confirmation phrase when the patch changes `setup_url` or `webhook_url`, because that affects every installed business.
 - `integrations_hub_v3_replace_app_scopes` replaces the whole scope list. Narrowing revokes the removed scopes from live installations at once; widening deletes pending installations, and existing locations get the new scopes only by reinstalling. The plan shows the current and proposed lists; apply needs the confirmation phrase.
+- `integrations_hub_v3_replace_app_redirect_uris` replaces the whole list of redirect URIs of the OAuth client, up to 10. It takes effect at once: team members can no longer sign in through an address left out, and with `[]` nobody can sign in to the application. The plan shows the current and proposed lists; apply needs the confirmation phrase.
 - `integrations_hub_v3_submit_publication` needs a confirmation phrase; the country list cannot change after submission. A `422 validation_failed` returns the card's `readiness.sections`.
 - Category and country ids for the publication card come from the v1 tool `integrations_hub_get_catalog_metadata`.
 
-Not available through this server for v3 applications: card translations, logo upload (the API takes the URL of a logo already uploaded in the Developer Hub), and the OAuth client and webhook secrets. Installations, payments, refunds and hooks of a v3 application are called by the application with its own token.
+Not available through this server for v3 applications: card translations, logo upload (the API takes the URL of a logo already uploaded in the Developer Hub), and the OAuth client and webhook secrets: `developer_hub_url` in the answers of get and create opens the Installation token tab of the Developer Hub, where both are. Installations, payments, refunds and hooks of a v3 application are called by the application with its own token.
 
 ## Integrations Hub grant check
 

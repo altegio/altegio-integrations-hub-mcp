@@ -37,6 +37,12 @@ describe('v3 read tools', () => {
     ],
     ['integrations_hub_v3_get_scope_catalog', {}, '/marketplace_app_scopes', undefined],
     [
+      'integrations_hub_v3_get_app_redirect_uris',
+      { partner_id: 3, marketplace_app_id: 48 },
+      '/developers/3/marketplace_apps/48/oauth_client/redirect_uris',
+      undefined,
+    ],
+    [
       'integrations_hub_v3_get_publication',
       { partner_id: 3, marketplace_app_id: 48 },
       '/developers/3/marketplace_apps/48/publication',
@@ -97,7 +103,7 @@ describe('v3 read tools', () => {
     expect(result).toEqual({
       id: 48,
       title: 'Smart Reminders',
-      developer_hub_url: 'https://app.example.test/developer_hub/3/apps/48',
+      developer_hub_url: 'https://app.example.test/developer_hub/3/apps/48/installation_token',
     });
   });
 
@@ -213,6 +219,36 @@ describe('v3 write tools', () => {
       { scopes: ['clients:read'] },
     ],
     [
+      'integrations_hub_v3_replace_app_redirect_uris',
+      {
+        mode: 'apply',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        redirect_uris: ['https://app.example/oauth/callback', 'http://127.0.0.1/callback'],
+        confirmation: 'REPLACE REDIRECT URIS FOR V3 APP 48',
+      },
+      'PUT',
+      '/developers/3/marketplace_apps/48/oauth_client/redirect_uris',
+      undefined,
+      { redirect_uris: ['https://app.example/oauth/callback', 'http://127.0.0.1/callback'] },
+    ],
+    [
+      'integrations_hub_v3_update_app',
+      { mode: 'apply', partner_id: 3, marketplace_app_id: 48, patch: { app_icon: 'calendar' } },
+      'PATCH',
+      '/developers/3/marketplace_apps/48',
+      'application/merge-patch+json',
+      { app_icon: 'calendar' },
+    ],
+    [
+      'integrations_hub_v3_update_app',
+      { mode: 'apply', partner_id: 3, marketplace_app_id: 48, patch: { app_icon: null } },
+      'PATCH',
+      '/developers/3/marketplace_apps/48',
+      'application/merge-patch+json',
+      { app_icon: null },
+    ],
+    [
       'integrations_hub_v3_create_publication',
       {
         mode: 'apply',
@@ -318,10 +354,56 @@ describe('v3 write tools', () => {
     expect(JSON.stringify(result.plan)).toContain('REPLACE SCOPES FOR V3 APP 48');
   });
 
+  test('replace redirect URIs plan shows the diff and says sign-in breaks at once', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set('GET /developers/3/marketplace_apps/48/oauth_client/redirect_uris', {
+      status: 200,
+      body: {
+        object: 'oauth_redirect_uris',
+        redirect_uris: ['https://old.example/callback', 'https://app.example/callback'],
+      },
+    });
+    const result = (await named(client, 'integrations_hub_v3_replace_app_redirect_uris').handler({
+      mode: 'plan',
+      partner_id: 3,
+      marketplace_app_id: 48,
+      redirect_uris: ['https://app.example/callback', 'http://127.0.0.1/callback'],
+    })) as Record<string, unknown>;
+    expect(result).toMatchObject({
+      current_redirect_uris: ['https://old.example/callback', 'https://app.example/callback'],
+      proposed_redirect_uris: ['https://app.example/callback', 'http://127.0.0.1/callback'],
+      removed: ['https://old.example/callback'],
+      added: ['http://127.0.0.1/callback'],
+    });
+    expect((result.consequences as string[]).join(' ')).toMatch(/can no longer sign in/);
+    expect(JSON.stringify(result.plan)).toContain('REPLACE REDIRECT URIS FOR V3 APP 48');
+    expect(writes(client)).toHaveLength(0);
+  });
+
+  test.each([
+    ['a repeated address', ['https://a.example/cb', 'https://a.example/cb']],
+    ['more than 10 addresses', Array.from({ length: 11 }, (_, i) => `https://a.example/cb${i}`)],
+  ])('replace redirect URIs rejects %s before any request', async (_label, redirect_uris) => {
+    const client = new FakeClient();
+    await expect(
+      named(client, 'integrations_hub_v3_replace_app_redirect_uris').handler({
+        mode: 'plan',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        redirect_uris,
+      })
+    ).rejects.toThrow();
+    expect(client.v3Calls).toHaveLength(0);
+  });
+
   test.each([
     [
       'integrations_hub_v3_replace_app_scopes',
       { mode: 'apply', partner_id: 3, marketplace_app_id: 48, scopes: [] },
+    ],
+    [
+      'integrations_hub_v3_replace_app_redirect_uris',
+      { mode: 'apply', partner_id: 3, marketplace_app_id: 48, redirect_uris: [] },
     ],
     [
       'integrations_hub_v3_submit_publication',
@@ -418,7 +500,7 @@ describe('v3 write tools', () => {
       data: {
         id: 48,
         oauth_client: null,
-        developer_hub_url: 'https://app.example.test/developer_hub/3/apps/48',
+        developer_hub_url: 'https://app.example.test/developer_hub/3/apps/48/installation_token',
       },
     });
     expect(
@@ -432,7 +514,10 @@ describe('v3 write tools', () => {
       ok: true,
       applied: false,
       idempotent: true,
-      data: { id: 48, developer_hub_url: 'https://app.example.test/developer_hub/3/apps/48' },
+      data: {
+        id: 48,
+        developer_hub_url: 'https://app.example.test/developer_hub/3/apps/48/installation_token',
+      },
     });
     expect(writes(client)).toHaveLength(1);
     expect(client.v3Calls.at(-1)!.options.query).toEqual({ limit: 1 });
@@ -461,6 +546,65 @@ describe('v3 write tools', () => {
     client.v3Responses.delete('GET /developers/3/marketplace_apps');
     await expect(target.handler(createInput)).resolves.toMatchObject({ applied: true });
     expect(writes(client)).toHaveLength(1);
+  });
+
+  test('a create the API refused frees the key, so the corrected retry posts again', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set(
+      'POST /developers/3/marketplace_apps',
+      problem(422, 'validation_failed')
+    );
+    const target = named(client, 'integrations_hub_v3_create_app');
+    await expect(target.handler(createInput)).rejects.toMatchObject({ status: 422 });
+    client.v3Responses.set('POST /developers/3/marketplace_apps', {
+      status: 201,
+      body: { id: 48, title: 'Smart Reminders', oauth_client: null },
+    });
+    await expect(target.handler(createInput)).resolves.toMatchObject({
+      ok: true,
+      applied: true,
+      data: { id: 48 },
+    });
+    expect(writes(client)).toHaveLength(2);
+  });
+
+  test.each([408, 500])(
+    'a create answered %i keeps the key reserved: the outcome is unknown',
+    async (status) => {
+      const client = new FakeClient();
+      client.v3Responses.set('POST /developers/3/marketplace_apps', problem(status, 'error'));
+      const target = named(client, 'integrations_hub_v3_create_app');
+      await expect(target.handler(createInput)).rejects.toMatchObject({ status });
+      await expect(target.handler(createInput)).resolves.toMatchObject({
+        ok: false,
+        outcome_unknown: true,
+      });
+      expect(writes(client)).toHaveLength(1);
+    }
+  );
+
+  test('the same idempotency_key in another developer account is a separate creation', async () => {
+    const client = new FakeClient();
+    const target = named(client, 'integrations_hub_v3_create_app');
+    await target.handler(createInput);
+    await expect(target.handler({ ...createInput, partner_id: 4 })).resolves.toMatchObject({
+      ok: true,
+      applied: true,
+    });
+    expect(writes(client).map((call) => call.path)).toEqual([
+      '/developers/3/marketplace_apps',
+      '/developers/4/marketplace_apps',
+    ]);
+  });
+
+  test.each([
+    'integrations_hub_v3_update_app',
+    'integrations_hub_v3_replace_app_scopes',
+    'integrations_hub_v3_replace_app_redirect_uris',
+    'integrations_hub_v3_update_publication',
+    'integrations_hub_v3_submit_publication',
+  ])('%s is marked destructive: it changes a live application or cannot be undone', (name) => {
+    expect(named(new FakeClient(), name).destructive).toBe(true);
   });
 
   test('an interrupted create is reconciled against the list, never posted again', async () => {
@@ -556,6 +700,7 @@ describe('v3 write tools', () => {
     ['setup_url over 255 characters', { setup_url: `https://a.example/${'x'.repeat(240)}` }],
     ['plain-http webhook_url', { webhook_url: 'http://a.example/hooks' }],
     ['setup_mode outside the enum', { setup_mode: 'popup' }],
+    ['app_icon outside the icon set', { app_icon: 'rocket' }],
     ['scopes in the app patch', { scopes: [] }],
   ])('update_app rejects %s', async (_label, patch) => {
     const client = new FakeClient();
