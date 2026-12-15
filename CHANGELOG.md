@@ -10,6 +10,7 @@
 - Revalidate ownership before replaying payments and durably reserve payment/refund operations before sending writes.
 - Isolate HTTP identities from local stdio configuration, validate Host/Origin, propagate cancellation and hide HTTP parser diagnostics.
 - Add package exports, isolated tarball checks, a generated tool inventory, container verification and contributor/release guidance.
+- Write one masked, bounded `tool_error` line to the server log for every tool call that ends with an error.
 
 ## 0.1.0
 

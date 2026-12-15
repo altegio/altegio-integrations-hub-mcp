@@ -56,6 +56,8 @@ Creating an application: `integrations_hub_v3_create_app` is the only create too
 
 It also serves `feedback_submit`, on the same contract as Altegio Pro MCP: an agent reports a bug or a missing capability, and the server writes one masked `agent_feedback` line to its own log (no other sink; nothing in Altegio changes). A failed call with an Altegio 5xx or an unexpected error ends with one sentence pointing at it; validation, auth, other 4xx, timeouts and network failures do not. Reports are limited to 5 per 10 minutes per user (else per session); a refusal carries `error_class: "rate_limited"`. Operators can inspect these masked feedback events in their deployment’s server logs.
 
+Every tool call that ends with an error also writes one `tool_error` line to the same log: the tool, `plan` or `apply`, the status, the error text and the details the caller was answered with (secrets redacted, contact details masked, both bounded), the request id of the proxy in front of the server and a hash of the caller's token. It never carries the call's arguments or a token.
+
 MCP resources:
 
 - `altegio://integrations-hub/internals` — the complete source-referenced Biz.ERP implementation guide;
