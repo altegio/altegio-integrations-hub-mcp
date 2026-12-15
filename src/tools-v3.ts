@@ -25,6 +25,31 @@ const capability = z
 const title = z.string().min(3).max(255).describe('Application title');
 const description = z.string().nullable().describe('Application description, or null');
 const hookUrl = httpsUrl.max(255).nullable();
+const appIcon = z.enum([
+  'calendar',
+  'target',
+  'cart',
+  'chart',
+  'boxes',
+  'clock',
+  'star',
+  'settings',
+  'list',
+  'filter',
+  'search',
+  'user',
+  'apps',
+  'plus',
+  'wallet',
+  'checkbox',
+  'bell',
+  'money',
+  'chat',
+  'bag',
+  'document',
+  'globe',
+  'pen',
+]);
 
 const appCreate = z
   .object({
@@ -48,6 +73,12 @@ const appPatch = z
     webhook_url: hookUrl
       .optional()
       .describe('HTTPS address that receives the installation webhooks, or null to clear it'),
+    app_icon: appIcon
+      .nullable()
+      .optional()
+      .describe(
+        'Icon from the Altegio icon set, shown next to the places of the application in Altegio; null removes it'
+      ),
   })
   .strict()
   .describe('Merge patch: a field set to null is cleared, an omitted field is kept');
@@ -107,6 +138,10 @@ const NARROWING =
   'Narrowing takes effect at once: removed scopes are revoked from every live installation.';
 const WIDENING =
   'Widening deletes the pending installations and reaches a live installation only when the business installs the application again.';
+const REDIRECT_URIS =
+  'The list is sent whole and replaces the saved one at once: team members can no longer sign in through an address left out, and with [] nobody can sign in to the application.';
+const SECRETS =
+  'developer_hub_url opens the Installation token tab of the application in the Developer Hub, where the OAuth client secret is issued and the webhook secret is shown and reissued; this server never returns either secret.';
 const HUB_ONLY =
   'Card translations and the logo upload are done in the Developer Hub; this server cannot change them.';
 
@@ -153,7 +188,8 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     if (typeof id !== 'number') return app;
     return {
       ...(app as Record<string, unknown>),
-      developer_hub_url: new URL(`/developer_hub/${partner}/apps/${id}`, appBase).href,
+      developer_hub_url: new URL(`/developer_hub/${partner}/apps/${id}/installation_token`, appBase)
+        .href,
     };
   };
 
@@ -203,7 +239,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_get_app',
-      'Get one v3 marketplace application: scopes, webhook and setup addresses, install link, OAuth client without its secret, readiness and publication status. developer_hub_url is the application page in the Developer Hub, where the OAuth client secret is issued.',
+      `Get one v3 marketplace application: scopes, webhook and setup addresses, install link, OAuth client without its secret, readiness and publication status. ${SECRETS}`,
       z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
       { readOnly: true },
       async ({ partner_id, marketplace_app_id }) =>
@@ -226,7 +262,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_create_app',
-      `Plan or create a v3 marketplace application together with its OAuth client. The new application has no scopes and no publication card, and its OAuth client secret is issued only in the Developer Hub, on the page the result gives as developer_hub_url. Requires a durable idempotency_key: a repeated apply with the same key returns the stored result instead of creating a second application. ${VERSION_CHOICE}`,
+      `Plan or create a v3 marketplace application together with its OAuth client. The new application has no scopes and no publication card, and its redirect URIs are set with integrations_hub_v3_replace_app_redirect_uris. ${SECRETS} Requires a durable idempotency_key: a repeated apply with the same key returns the stored result instead of creating a second application. ${VERSION_CHOICE}`,
       z
         .object({
           mode,
@@ -293,7 +329,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_update_app',
-      'Plan or change a v3 marketplace application with a merge patch: title, description, capabilities, setup page, setup mode and webhook address. A field set to null is cleared; an omitted field is kept. Changing the setup page or webhook address affects every installed business, so that apply requires the exact confirmation phrase shown by plan. Scopes change only through integrations_hub_v3_replace_app_scopes.',
+      'Plan or change a v3 marketplace application with a merge patch: title, description, capabilities, icon, setup page, setup mode and webhook address. A field set to null is cleared; an omitted field is kept. Changing the setup page or webhook address affects every installed business, so that apply requires the exact confirmation phrase shown by plan. Scopes change only through integrations_hub_v3_replace_app_scopes.',
       z
         .object({
           mode,
@@ -381,6 +417,63 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
         }
         requireConfirmation(confirmation, phrase);
         const replaced = await v3(path, { method: 'PUT', body: { scopes } });
+        return bodyResult(operation, replaced.body);
+      }
+    ),
+    tool(
+      'integrations_hub_v3_get_app_redirect_uris',
+      'Get the redirect URIs of the OAuth client of a v3 application: /oauth/authorize accepts only these addresses as redirect_uri when a team member signs in to the application. An application without redirect URIs returns an empty list.',
+      z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
+      { readOnly: true },
+      async ({ partner_id, marketplace_app_id }) =>
+        (await v3(`${appPath(partner_id, marketplace_app_id)}/oauth_client/redirect_uris`)).body
+    ),
+    tool(
+      'integrations_hub_v3_replace_app_redirect_uris',
+      `Plan or replace the full list of redirect URIs of the OAuth client of a v3 application. ${REDIRECT_URIS} Send up to 10 unique addresses: an absolute HTTPS URL, or an HTTP URL on a loopback address for native and CLI clients; wildcards, fragments and credentials are refused. Plan shows the current and the new list. Apply requires the exact confirmation phrase shown by plan.`,
+      z
+        .object({
+          mode,
+          partner_id: partnerId,
+          marketplace_app_id: marketplaceAppId,
+          redirect_uris: z
+            .array(z.string().min(1))
+            .max(10)
+            .refine((items) => new Set(items).size === items.length, {
+              message: 'Redirect URIs must be unique',
+            })
+            .describe('The complete new list of redirect URIs; [] removes them all'),
+          confirmation: z
+            .string()
+            .optional()
+            .describe('Exact phrase shown by plan mode and required by apply mode'),
+        })
+        .strict(),
+      { destructive: true },
+      async ({ mode: applyMode, partner_id, marketplace_app_id, redirect_uris, confirmation }) => {
+        const operation = 'v3_replace_app_redirect_uris';
+        const path = `${appPath(partner_id, marketplace_app_id)}/oauth_client/redirect_uris`;
+        const phrase = `REPLACE REDIRECT URIS FOR V3 APP ${marketplace_app_id}`;
+        if (applyMode === 'plan') {
+          const saved = ((await v3(path)).body as { redirect_uris?: unknown }).redirect_uris;
+          const current = Array.isArray(saved) ? (saved as string[]) : [];
+          return {
+            ...planned({
+              operation,
+              method: 'PUT',
+              path,
+              body: { redirect_uris },
+              warning: `Full replacement. Apply requires: ${phrase}`,
+            }),
+            current_redirect_uris: current,
+            proposed_redirect_uris: redirect_uris,
+            removed: current.filter((uri) => !redirect_uris.includes(uri)),
+            added: redirect_uris.filter((uri) => !current.includes(uri)),
+            consequences: [REDIRECT_URIS],
+          };
+        }
+        requireConfirmation(confirmation, phrase);
+        const replaced = await v3(path, { method: 'PUT', body: { redirect_uris } });
         return bodyResult(operation, replaced.body);
       }
     ),
