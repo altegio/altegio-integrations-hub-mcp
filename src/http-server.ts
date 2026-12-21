@@ -8,6 +8,7 @@ import { isInitializeRequest } from '@modelcontextprotocol/server';
 import { loadConfig, type Config } from './config.js';
 import { parseRequestContext, runWithContext } from './context.js';
 import { createServer } from './server.js';
+import { CallerIdentity, nameCaller } from './caller-identity.js';
 import { MarketplaceClient } from './client.js';
 import { MarketplaceError } from './errors.js';
 import { FEEDBACK_TOOL } from './feedback.js';
@@ -86,6 +87,12 @@ export function createApp(
     options.idleTimeoutMs
   );
   const leases = new WeakMap<NodeStreamableHTTPServerTransport, HttpSessionLease>();
+  // v1 reads the user behind an ag_at_ token only with the partner the platform was issued.
+  const callerIdentity = config.ALTEGIO_PARTNER_TOKEN
+    ? new CallerIdentity(new MarketplaceClient({ ...config, ALTEGIO_USER_TOKEN: undefined }))
+    : undefined;
+  const name = (request: express.Request, response: express.Response): Promise<void> =>
+    callerIdentity ? nameCaller(callerIdentity, request, response) : Promise.resolve();
   const hubGrantGate = config.INTEGRATIONS_HUB_REQUIRE_HUB_GRANT
     ? new HubGrantGate(new MarketplaceClient({ ...config, ALTEGIO_USER_TOKEN: undefined }))
     : undefined;
@@ -109,6 +116,7 @@ export function createApp(
       const createdTransport = transport;
       const lease = budget.acquire(() => createdTransport.close());
       if (!lease) {
+        await name(request, response);
         response.setHeader('Retry-After', '60');
         response.status(503).json({
           jsonrpc: '2.0',
@@ -125,11 +133,13 @@ export function createApp(
       initializing = true;
     }
     if (!transport) {
+      await name(request, response);
       rejectSessionlessRequest(response, sessionId);
       return;
     }
     const lease = leases.get(transport);
     retainForResponse(lease, response);
+    await name(request, response);
     const context = parseRequestContext(request.headers);
     if (hubGrantGate && context.userToken && isGatedToolCall(request.body)) {
       // Fetched here, before the transport answers 200: only an HTTP 401 makes the host refresh
@@ -177,26 +187,30 @@ export function createApp(
       const sessionId = request.header('mcp-session-id');
       const transport = sessionTransport(transports, sessionId);
       if (!transport) {
+        await name(request, response);
         rejectSessionlessRequest(response, sessionId);
         return;
       }
       retainForResponse(leases.get(transport), response);
+      await name(request, response);
       await runWithContext(parseRequestContext(request.headers), () =>
         transport.handleRequest(request, response)
       );
     });
   }
-  const errorHandler: express.ErrorRequestHandler = (
+  const errorHandler: express.ErrorRequestHandler = async (
     error: unknown,
-    _request,
+    request,
     response,
     _next
-  ): void => {
+  ): Promise<void> => {
     void _next;
     if (response.headersSent) {
       response.destroy();
       return;
     }
+    // A body that did not parse, or was too large: no session is held, so naming cannot cost one.
+    if (request.path === '/mcp') await name(request, response);
     const status = (error as { status?: number })?.status;
     response.status(status === 400 || status === 413 ? status : 500).json({
       jsonrpc: '2.0',
