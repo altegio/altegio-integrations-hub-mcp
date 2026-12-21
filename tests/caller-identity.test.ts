@@ -5,7 +5,10 @@ import { requestContext } from '../src/context.js';
 
 type Answer = unknown | Error | (() => Promise<unknown>);
 
-function identity(answer: Answer): {
+function identity(
+  answer: Answer,
+  timeoutMs?: number
+): {
   find: CallerIdentity['find'];
   seen: Array<{ path: string; lane: string; token?: string; signal: boolean }>;
   clock: { now: number };
@@ -25,7 +28,7 @@ function identity(answer: Answer): {
       return typeof answer === 'function' ? (answer as () => Promise<unknown>)() : answer;
     },
   };
-  const subject = new CallerIdentity(client, () => clock.now);
+  const subject = new CallerIdentity(client, () => clock.now, timeoutMs);
   return { find: (token) => subject.find(token), seen, clock };
 }
 
@@ -36,6 +39,25 @@ describe('CallerIdentity', () => {
     const { find, seen } = identity(profile({ id: 42, email: 'owner@example.test' }));
     await expect(find('ag_at_a')).resolves.toEqual({ userId: '42', email: 'owner@example.test' });
     expect(seen).toEqual([{ path: '/user/data', lane: 'user', token: 'ag_at_a', signal: true }]);
+  });
+
+  test('gives up when the API does not answer in time', async () => {
+    let reason: unknown;
+    const { find } = identity(
+      () =>
+        new Promise((_resolve, reject) => {
+          const signal = requestContext()!.signal!;
+          signal.addEventListener('abort', () => {
+            reason = signal.reason;
+            reject(signal.reason);
+          });
+        }),
+      20
+    );
+    const started = performance.now();
+    await expect(find('ag_at_slow')).resolves.toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect((reason as Error).name).toBe('TimeoutError');
   });
 
   test('keeps a named person for an hour per token', async () => {

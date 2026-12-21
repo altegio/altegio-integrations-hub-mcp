@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { RequestHandler } from 'express';
+import type { Request, Response } from 'express';
 import type { MarketplaceClient } from './client.js';
 import { runWithContext } from './context.js';
 
@@ -36,7 +36,8 @@ export class CallerIdentity {
 
   constructor(
     private readonly client: Pick<MarketplaceClient, 'request'>,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly timeoutMs = LOOKUP_TIMEOUT_MS
   ) {}
 
   find(token: string): Promise<Caller | undefined> {
@@ -58,7 +59,7 @@ export class CallerIdentity {
   private async load(token: string): Promise<Caller | undefined> {
     try {
       const profile = await runWithContext(
-        { userToken: token, signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS) },
+        { userToken: token, signal: AbortSignal.timeout(this.timeoutMs) },
         () => this.client.request('/user/data', { lane: 'user' })
       );
       const data = (profile as { data?: { id?: unknown; email?: unknown } } | null)?.data;
@@ -82,18 +83,20 @@ export class CallerIdentity {
   }
 }
 
-/** Names the person behind an `ag_at_` request in `X-Altegio-User-Id` and `X-Altegio-User-Email`. */
-export function nameTheCaller(identity: CallerIdentity): RequestHandler {
-  return async (request, response, next): Promise<void> => {
-    const header = request.headers['x-altegio-user-token'];
-    const token = (Array.isArray(header) ? header[0] : header)?.trim();
-    if (token?.startsWith(ACCESS_TOKEN_PREFIX)) {
-      const caller = await identity.find(token);
-      if (caller && !response.headersSent) {
-        response.setHeader('X-Altegio-User-Id', caller.userId);
-        if (caller.email) response.setHeader('X-Altegio-User-Email', caller.email);
-      }
-    }
-    next();
-  };
+/**
+ * Names the person behind an `ag_at_` request in `X-Altegio-User-Id` and `X-Altegio-User-Email`.
+ * Call it once the request holds its session: a lookup must not let an idle session close under it.
+ */
+export async function nameCaller(
+  identity: CallerIdentity,
+  request: Request,
+  response: Response
+): Promise<void> {
+  const header = request.headers['x-altegio-user-token'];
+  const token = (Array.isArray(header) ? header[0] : header)?.trim();
+  if (!token?.startsWith(ACCESS_TOKEN_PREFIX)) return;
+  const caller = await identity.find(token);
+  if (!caller || response.headersSent) return;
+  response.setHeader('X-Altegio-User-Id', caller.userId);
+  if (caller.email) response.setHeader('X-Altegio-User-Email', caller.email);
 }

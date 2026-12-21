@@ -8,7 +8,7 @@ import { isInitializeRequest } from '@modelcontextprotocol/server';
 import { loadConfig, type Config } from './config.js';
 import { parseRequestContext, runWithContext } from './context.js';
 import { createServer } from './server.js';
-import { CallerIdentity, nameTheCaller } from './caller-identity.js';
+import { CallerIdentity, nameCaller } from './caller-identity.js';
 import { MarketplaceClient } from './client.js';
 import { MarketplaceError } from './errors.js';
 import { FEEDBACK_TOOL } from './feedback.js';
@@ -87,19 +87,17 @@ export function createApp(
     options.idleTimeoutMs
   );
   const leases = new WeakMap<NodeStreamableHTTPServerTransport, HttpSessionLease>();
+  // v1 reads the user behind an ag_at_ token only with the partner the platform was issued.
+  const callerIdentity = config.ALTEGIO_PARTNER_TOKEN
+    ? new CallerIdentity(new MarketplaceClient({ ...config, ALTEGIO_USER_TOKEN: undefined }))
+    : undefined;
+  const name = (request: express.Request, response: express.Response): Promise<void> =>
+    callerIdentity ? nameCaller(callerIdentity, request, response) : Promise.resolve();
   const hubGrantGate = config.INTEGRATIONS_HUB_REQUIRE_HUB_GRANT
     ? new HubGrantGate(new MarketplaceClient({ ...config, ALTEGIO_USER_TOKEN: undefined }))
     : undefined;
   app.disable('x-powered-by');
   app.use('/mcp', requestGuards(config));
-  // v1 reads the user behind an ag_at_ token only with the partner the platform was issued.
-  if (config.ALTEGIO_PARTNER_TOKEN)
-    app.use(
-      '/mcp',
-      nameTheCaller(
-        new CallerIdentity(new MarketplaceClient({ ...config, ALTEGIO_USER_TOKEN: undefined }))
-      )
-    );
   app.use(express.json({ limit: '1mb' }));
   app.get('/health', (_request, response) => response.json({ status: 'ok' }));
 
@@ -134,11 +132,13 @@ export function createApp(
       initializing = true;
     }
     if (!transport) {
+      await name(request, response);
       rejectSessionlessRequest(response, sessionId);
       return;
     }
     const lease = leases.get(transport);
     retainForResponse(lease, response);
+    await name(request, response);
     const context = parseRequestContext(request.headers);
     if (hubGrantGate && context.userToken && isGatedToolCall(request.body)) {
       // Fetched here, before the transport answers 200: only an HTTP 401 makes the host refresh
@@ -186,10 +186,12 @@ export function createApp(
       const sessionId = request.header('mcp-session-id');
       const transport = sessionTransport(transports, sessionId);
       if (!transport) {
+        await name(request, response);
         rejectSessionlessRequest(response, sessionId);
         return;
       }
       retainForResponse(leases.get(transport), response);
+      await name(request, response);
       await runWithContext(parseRequestContext(request.headers), () =>
         transport.handleRequest(request, response)
       );
