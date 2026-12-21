@@ -116,6 +116,7 @@ export function createApp(
       const createdTransport = transport;
       const lease = budget.acquire(() => createdTransport.close());
       if (!lease) {
+        await name(request, response);
         response.setHeader('Retry-After', '60');
         response.status(503).json({
           jsonrpc: '2.0',
@@ -197,17 +198,19 @@ export function createApp(
       );
     });
   }
-  const errorHandler: express.ErrorRequestHandler = (
+  const errorHandler: express.ErrorRequestHandler = async (
     error: unknown,
-    _request,
+    request,
     response,
     _next
-  ): void => {
+  ): Promise<void> => {
     void _next;
     if (response.headersSent) {
       response.destroy();
       return;
     }
+    // A body that did not parse, or was too large: no session is held, so naming cannot cost one.
+    if (request.path === '/mcp') await name(request, response);
     const status = (error as { status?: number })?.status;
     response.status(status === 400 || status === 413 ? status : 500).json({
       jsonrpc: '2.0',

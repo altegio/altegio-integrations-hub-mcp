@@ -671,6 +671,44 @@ describe('Hub grant gate over HTTP', () => {
   });
 
   test.each([
+    ['a body that is not JSON', '{', 400],
+    ['a body over the limit', JSON.stringify({ padding: 'x'.repeat(1_100_000) }), 413],
+  ])('%s is refused as before and still names the caller', async (_case, body, status) => {
+    await start(false);
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'x-altegio-user-token': 'ag_at_read' },
+      body,
+    });
+    await response.text();
+    expect(response.status).toBe(status);
+    expect(response.headers.get('x-altegio-user-id')).toBe('42');
+  });
+
+  test('a full server refuses a new session as before and still names the caller', async () => {
+    await start(false, undefined, {}, { maxSessions: 1 });
+    await session();
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'x-altegio-user-token': 'ag_at_read' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'gate', version: '1' },
+        },
+      }),
+    });
+    await response.text();
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('60');
+    expect(response.headers.get('x-altegio-user-id')).toBe('42');
+  });
+
+  test.each([
     ['a request without a token', undefined, {}],
     ['a token that is not an Altegio access token', 'ag_pk_personal', {}],
     ['a server without the partner token', 'ag_at_read', { ALTEGIO_PARTNER_TOKEN: undefined }],
