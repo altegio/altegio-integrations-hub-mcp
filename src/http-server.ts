@@ -8,6 +8,7 @@ import { isInitializeRequest } from '@modelcontextprotocol/server';
 import { loadConfig, type Config } from './config.js';
 import { parseRequestContext, runWithContext } from './context.js';
 import { createServer } from './server.js';
+import { CallerIdentity, nameTheCaller } from './caller-identity.js';
 import { MarketplaceClient } from './client.js';
 import { MarketplaceError } from './errors.js';
 import { FEEDBACK_TOOL } from './feedback.js';
@@ -91,6 +92,14 @@ export function createApp(
     : undefined;
   app.disable('x-powered-by');
   app.use('/mcp', requestGuards(config));
+  // v1 reads the user behind an ag_at_ token only with the partner the platform was issued.
+  if (config.ALTEGIO_PARTNER_TOKEN)
+    app.use(
+      '/mcp',
+      nameTheCaller(
+        new CallerIdentity(new MarketplaceClient({ ...config, ALTEGIO_USER_TOKEN: undefined }))
+      )
+    );
   app.use(express.json({ limit: '1mb' }));
   app.get('/health', (_request, response) => response.json({ status: 'ok' }));
 
