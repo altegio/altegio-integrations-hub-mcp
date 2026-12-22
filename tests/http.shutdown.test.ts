@@ -89,6 +89,42 @@ describe('HTTP shutdown', () => {
     await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
   });
 
+  test('a stream opened with an unknown token as the server stops does not hold it', async () => {
+    const nativeFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).startsWith('http://127.0.0.1')) return nativeFetch(input, init);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return new Response(JSON.stringify({ success: true, data: { id: 42 } }));
+    });
+    const { server, port, transports } = await listen();
+    const init = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'POST',
+      headers: MCP_HEADERS,
+      body: JSON.stringify(INITIALIZE),
+    });
+    const sessionId = init.headers.get('mcp-session-id')!;
+    await init.text();
+    const received = once(server, 'request');
+    const stream = fetch(`http://127.0.0.1:${port}/mcp`, {
+      headers: {
+        ...MCP_HEADERS,
+        'mcp-session-id': sessionId,
+        'x-altegio-user-token': 'ag_at_unknown',
+      },
+    });
+    await received;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const started = Date.now();
+    await shutdown(server, transports, 'SIGTERM', 1_500);
+
+    expect(Date.now() - started).toBeLessThan(1_000);
+    const response = await stream;
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/event-stream');
+    await response.text();
+  });
+
   test('lets a request in flight finish', async () => {
     const { server, port, transports } = await listen();
     const body = JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });

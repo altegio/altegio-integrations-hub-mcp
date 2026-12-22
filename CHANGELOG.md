@@ -12,6 +12,8 @@
 - Add package exports, isolated tarball checks, a generated tool inventory, container verification and contributor/release guidance.
 - Write one masked, bounded `tool_error` line to the server log for every tool call that ends with an error.
 - Name the person behind an Altegio access token in `X-Altegio-User-Id` and `X-Altegio-User-Email` on HTTP responses, as Pro does, so the platform proxy logs Integrations Hub calls under the user instead of a token pseudonym.
+- Never run a tool call that was cancelled while it waited for the identity lookup or the Hub grant check.
+- Bound the identity lookup: at most 32 at once, none for a request refused without a session, and no wait for a notification, a batch, `GET` or `DELETE`, so it no longer causes a 409 on a reopened stream, an orphaned session or a slow shutdown.
 
 ## 0.1.0
 

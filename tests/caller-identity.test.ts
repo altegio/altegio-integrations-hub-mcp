@@ -10,6 +10,7 @@ function identity(
   timeoutMs?: number
 ): {
   find: CallerIdentity['find'];
+  known: CallerIdentity['known'];
   seen: Array<{ path: string; lane: string; token?: string; signal: boolean }>;
   clock: { now: number };
 } {
@@ -29,7 +30,12 @@ function identity(
     },
   };
   const subject = new CallerIdentity(client, () => clock.now, timeoutMs);
-  return { find: (token) => subject.find(token), seen, clock };
+  return {
+    find: (token) => subject.find(token),
+    known: (token) => subject.known(token),
+    seen,
+    clock,
+  };
 }
 
 const profile = (data: Record<string, unknown>): unknown => ({ success: true, data });
@@ -91,6 +97,29 @@ describe('CallerIdentity', () => {
     const both = Promise.all([find('ag_at_a'), find('ag_at_a')]);
     release(profile({ id: 7 }));
     await expect(both).resolves.toEqual([{ userId: '7' }, { userId: '7' }]);
+    expect(seen).toHaveLength(1);
+  });
+
+  test('asks for at most 32 tokens at once and does not remember the ones it skipped', async () => {
+    let release: (value: unknown) => void = () => undefined;
+    const pending = new Promise((resolve) => (release = resolve));
+    const { find, seen } = identity(() => pending);
+    const running = Array.from({ length: 32 }, (_, index) => find(`ag_at_${index}`));
+    await expect(find('ag_at_extra')).resolves.toBeUndefined();
+    expect(seen).toHaveLength(32);
+    release(profile({ id: 7 }));
+    await Promise.all(running);
+    await expect(find('ag_at_extra')).resolves.toEqual({ userId: '7' });
+  });
+
+  test('tells a known person without asking', async () => {
+    const { find, known, seen, clock } = identity(profile({ id: 42 }));
+    expect(known('ag_at_a')).toBeUndefined();
+    expect(seen).toEqual([]);
+    await find('ag_at_a');
+    expect(known('ag_at_a')).toEqual({ userId: '42' });
+    clock.now += 60 * 60_000;
+    expect(known('ag_at_a')).toBeUndefined();
     expect(seen).toHaveLength(1);
   });
 

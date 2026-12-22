@@ -94,7 +94,7 @@ INTEGRATIONS_HUB_REQUIRE_HUB_GRANT=
 
 The public platform route authenticates through Altegio OAuth (authorization server `https://api.alteg.io`) and forwards the current user token as `X-Altegio-User-Token`. `ALTEGIO_USER_TOKEN` is only for a private local stdio process.
 
-The proxy cannot read an Altegio access token (`ag_at_…`), so in HTTP mode the server tells it who the caller is: with `ALTEGIO_PARTNER_TOKEN` set, the first request of each such token asks `GET /api/v1/user/data` once (kept for an hour, a failure for a minute, at most 2 seconds) and every response carries `X-Altegio-User-Id` and, when Altegio names one, `X-Altegio-User-Email`. The proxy logs the id as the request's subject for the usage reports and strips both headers before the response leaves. A failed lookup only leaves the headers out.
+The proxy cannot read an Altegio access token (`ag_at_…`), so in HTTP mode the server tells it who the caller is: with `ALTEGIO_PARTNER_TOKEN` set, the first JSON-RPC request of each such token in a session asks `GET /api/v1/user/data` once (kept for an hour, a failure for a minute, at most 2 seconds, at most 32 tokens at a time) and its responses carry `X-Altegio-User-Id` and, when Altegio names one, `X-Altegio-User-Email`. A refusal that holds no session, a notification, a batch, a `GET` stream and a `DELETE` never ask or wait: they carry the headers only when an earlier request already named the token. The proxy logs the id as the request's subject for the usage reports and strips both headers before the response leaves. A failed lookup only leaves the headers out.
 
 ## Media assets
 
