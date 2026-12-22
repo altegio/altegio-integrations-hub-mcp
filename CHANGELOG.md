@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add ten tools for v3 applications on the Integrations Hub API v3, a v3 request lane with `problem+json` errors, and an optional partner token for v3-only stdio use.
+- Add image upload and language cards for v3 applications (`integrations_hub_v3_create_image_upload`, `integrations_hub_v3_list_publication_locales`, `integrations_hub_v3_update_publication_locale`), so an application reaches moderation without the Developer Hub except for its secrets.
 - Remove `integrations_hub_create_application`: applications are created only as v3, with `integrations_hub_v3_create_app`, and the server asks no version question. The other v1 tools are unchanged and keep managing existing v1 applications.
 - Optionally check on every HTTP tool call that the caller's token carries Integrations Hub access (`INTEGRATIONS_HUB_REQUIRE_HUB_GRANT`).
 - Move to Node.js 26 LTS (also tested on Node.js 24), npm 12, TypeScript 6, ESLint 10 and Vitest 5.

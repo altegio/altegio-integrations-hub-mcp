@@ -40,9 +40,11 @@ The v3 tools call API v3 with `Authorization: Bearer <user token>` and no partne
 - `integrations_hub_v3_replace_app_scopes` replaces the whole scope list. Narrowing revokes the removed scopes from live installations at once; widening deletes pending installations, and existing locations get the new scopes only by reinstalling. The plan shows the current and proposed lists; apply needs the confirmation phrase.
 - `integrations_hub_v3_replace_app_redirect_uris` replaces the whole list of redirect URIs of the OAuth client, up to 10. It takes effect at once: team members can no longer sign in through an address left out, and with `[]` nobody can sign in to the application. The plan shows the current and proposed lists; apply needs the confirmation phrase.
 - `integrations_hub_v3_submit_publication` needs a confirmation phrase; the country list cannot change after submission. A `422 validation_failed` returns the card's `readiness.sections`.
+- `integrations_hub_v3_create_image_upload` has no plan mode: it only issues an upload address with a token that works once, for 15 minutes, and stores nothing. The caller sends the file itself to `upload_url` (`POST /api/direct_uploads`, outside `/api/v3`). The answer carries the upload token on purpose; this server does not log it.
+- `integrations_hub_v3_update_publication_locale` changes one language card. The plan shows the current and proposed value of every field sent. The API has no concurrent-edit check, so for those fields the last write wins, over edits made in the Developer Hub too. Disabling a language keeps its texts and needs no confirmation phrase.
 - Category and country ids for the publication card come from the v1 tool `integrations_hub_get_catalog_metadata`.
 
-Not available through this server for v3 applications: card translations, logo upload (the API takes the URL of a logo already uploaded in the Developer Hub), and the OAuth client and webhook secrets: `developer_hub_url` in the answers of get and create opens the Installation token tab of the Developer Hub, where both are. Installations, payments, refunds and hooks of a v3 application are called by the application with its own token.
+Not available through this server for v3 applications: the OAuth client and webhook secrets. `developer_hub_url` in the answers of get and create opens the Installation token tab of the Developer Hub, where both are. Installations, payments, refunds and hooks of a v3 application are called by the application with its own token.
 
 ## Integrations Hub grant check
 

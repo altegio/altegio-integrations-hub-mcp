@@ -104,7 +104,9 @@ const publicationFields = z
       .max(255)
       .nullable()
       .optional()
-      .describe('URL of a logo already uploaded in the Developer Hub, or null to remove it'),
+      .describe(
+        'URL returned by the upload of integrations_hub_v3_create_image_upload or uploaded in the Developer Hub; null removes the logo'
+      ),
     slug: z
       .string()
       .regex(/^[A-Za-z0-9_]{3,200}$/)
@@ -133,6 +135,70 @@ const publicationFields = z
   })
   .strict();
 
+const localeId = positiveId.describe(
+  'Language id: the id of an item of integrations_hub_v3_list_publication_locales'
+);
+
+const localePatch = z
+  .object({
+    is_enabled: z
+      .boolean()
+      .optional()
+      .describe(
+        'true enables the language and creates its card when there is none; false disables it, keeps its fields and must be sent alone'
+      ),
+    title: z
+      .string()
+      .min(3)
+      .max(255)
+      .optional()
+      .describe('3-255 characters; Latin letters only in the English card'),
+    short_description: z
+      .string()
+      .min(3)
+      .max(70)
+      .optional()
+      .describe('3-70 characters; Latin letters only in the English card'),
+    full_description: z
+      .string()
+      .max(3000)
+      .nullable()
+      .optional()
+      .describe('Up to 3000 characters; required for a public application'),
+    features_description: z
+      .array(z.string().max(1000))
+      .max(30)
+      .nullable()
+      .optional()
+      .describe('Feature lines; replaces the whole saved list'),
+    questions: z
+      .array(
+        z
+          .object({ question: z.string().min(3).max(100), answer: z.string().min(3).max(1000) })
+          .strict()
+      )
+      .max(30)
+      .nullable()
+      .optional()
+      .describe('Questions and answers; replaces the whole saved list'),
+    promo_materials: z
+      .array(z.object({ type: z.enum(['image', 'video']), url: httpsUrl.max(255) }).strict())
+      .max(30)
+      .nullable()
+      .optional()
+      .describe(
+        'Gallery, up to 5 images and 1 video; replaces the whole saved list. An image is the url returned by the upload of integrations_hub_v3_create_image_upload, a video is an HTTPS URL; base64 is not accepted'
+      ),
+  })
+  .strict()
+  .refine((fields) => Object.keys(fields).length > 0, {
+    message: 'Send at least one field of the language card',
+  })
+  .refine((fields) => fields.is_enabled !== false || Object.keys(fields).length === 1, {
+    message: 'is_enabled: false disables the language and cannot come with other fields',
+  })
+  .describe('Merge patch: an omitted field is kept, null clears full_description or a list');
+
 const NARROWING =
   'Narrowing takes effect at once: removed scopes are revoked from every live installation.';
 const WIDENING =
@@ -141,8 +207,32 @@ const REDIRECT_URIS =
   'The list is sent whole and replaces the saved one at once: team members can no longer sign in through an address left out, and with [] nobody can sign in to the application.';
 const SECRETS =
   'developer_hub_url opens the Installation token tab of the application in the Developer Hub, where the OAuth client secret is issued and the webhook secret is shown and reissued; this server never returns either secret.';
-const HUB_ONLY =
-  'Card translations and the logo upload are done in the Developer Hub; this server cannot change them.';
+const CARD_TEXTS =
+  'The English description and the translations are saved with integrations_hub_v3_update_publication_locale, one language at a time.';
+const CARD_LOGO =
+  'logo_url accepts only an image uploaded to Altegio: upload the file with integrations_hub_v3_create_image_upload.';
+const LAST_WRITE_WINS =
+  'There is no concurrent-edit check: for the fields sent the last write wins, over edits made in the Developer Hub too.';
+const UNSUPPORTED_LOCALE =
+  'locale_id may also be a language Altegio does not support: read integrations_hub_v3_list_publication_locales again.';
+
+/** Quotes a value for a POSIX shell, so the command stays one command whatever the API returned. */
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+function uploadCommand(upload: unknown): string {
+  const { upload_url: url, upload_token: token } = (upload ?? {}) as Record<string, unknown>;
+  if (typeof url !== 'string' || typeof token !== 'string')
+    throw new MarketplaceError('The API answered without an upload address or token.', 502);
+  return [
+    'curl',
+    `-H ${shellQuote(`Authorization: Bearer ${token}`)}`,
+    `-H 'Content-Type: application/octet-stream'`,
+    '--data-binary @<path-to-file>',
+    shellQuote(url),
+  ].join(' ');
+}
 
 function hint(error: MarketplaceError): string | undefined {
   if (error.status === 401)
@@ -160,9 +250,11 @@ function isDefiniteRefusal(error: unknown): boolean {
   return status !== undefined && status >= 400 && status < 500 && status !== 408;
 }
 
-function withHint(error: unknown): unknown {
+function withHint(error: unknown, notFound?: string): unknown {
   if (!(error instanceof MarketplaceError)) return error;
-  const sentence = hint(error);
+  const sentence = [hint(error), error.status === 404 ? notFound : undefined]
+    .filter(Boolean)
+    .join(' ');
   if (!sentence) return error;
   return new MarketplaceError(`${error.message}. ${sentence}`, error.status, error.details, {
     problem: error.problem,
@@ -173,11 +265,15 @@ function withHint(error: unknown): unknown {
 }
 
 export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): ToolSpec[] {
-  const v3 = async (path: string, options: V3RequestOptions = {}): Promise<V3Response> => {
+  const v3 = async (
+    path: string,
+    options: V3RequestOptions = {},
+    notFound?: string
+  ): Promise<V3Response> => {
     try {
       return await client.requestV3(path, options);
     } catch (error) {
-      throw withHint(error);
+      throw withHint(error, notFound);
     }
   };
   const appPath = (partner: number, app: number): string =>
@@ -475,7 +571,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_create_publication',
-      `Plan or create the marketplace card of a v3 application with its first section (at least one field). Category and country ids come from integrations_hub_get_catalog_metadata. ${HUB_ONLY} logo_url accepts only the address of a logo already uploaded there.`,
+      `Plan or create the marketplace card of a v3 application with its first section (at least one field). Category and country ids come from integrations_hub_get_catalog_metadata. ${CARD_TEXTS} ${CARD_LOGO}`,
       z
         .object({
           mode,
@@ -500,7 +596,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_update_publication',
-      `Plan or change the marketplace card of a v3 application with a merge patch; a field set to null is cleared. Category and country ids come from integrations_hub_get_catalog_metadata; country_ids cannot change after the card was submitted. ${HUB_ONLY}`,
+      `Plan or change the marketplace card of a v3 application with a merge patch; a field set to null is cleared. Category and country ids come from integrations_hub_get_catalog_metadata; country_ids cannot change after the card was submitted. ${CARD_TEXTS} ${CARD_LOGO}`,
       z
         .object({
           mode,
@@ -523,8 +619,81 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
       }
     ),
     tool(
+      'integrations_hub_v3_create_image_upload',
+      'Get a one-time address for uploading one image of a v3 application: the card logo or a gallery image. This call sends no file. Step 2 is yours: replace <path-to-file> in curl_command and run it in a shell, or send the same request with any HTTP client; it answers 201 with url, width and height. Pass url as logo_url to integrations_hub_v3_create_publication or integrations_hub_v3_update_publication, or as an image of promo_materials to integrations_hub_v3_update_publication_locale. The file is a PNG or JPEG of at most 12 MiB and 25 megapixels; an image with a side over 1920 pixels is scaled down. For a logo, warn the user when width and height differ: it is accepted, but it is not square. The token works once and for 15 minutes: after 401, 422 or 500 on step 2 call this tool again; after 413 send a smaller file with the same command. Without a shell or an HTTP client, upload the image in the Developer Hub.',
+      z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
+      {},
+      async ({ partner_id, marketplace_app_id }) => {
+        const issued = await v3(`${appPath(partner_id, marketplace_app_id)}/image_uploads`, {
+          method: 'POST',
+          body: {},
+        });
+        return {
+          ...(issued.body as Record<string, unknown>),
+          curl_command: uploadCommand(issued.body),
+        };
+      }
+    ),
+    tool(
+      'integrations_hub_v3_list_publication_locales',
+      'List the language cards of the marketplace card of a v3 application, one per supported language; a language without a saved card has is_enabled false and empty fields. The id of an item is the locale_id of integrations_hub_v3_update_publication_locale. required_by_country_ids names the countries of the card that require the language. The English card fills the readiness section description_en, the required languages fill translations. 404 when the publication card has not been created yet.',
+      z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
+      { readOnly: true },
+      async ({ partner_id, marketplace_app_id }) =>
+        (await v3(`${appPath(partner_id, marketplace_app_id)}/publication_locales`)).body
+    ),
+    tool(
+      'integrations_hub_v3_update_publication_locale',
+      `Plan or change one language card of a v3 application with a merge patch: texts, questions, gallery, and is_enabled to enable or disable the language. Fields of a language that is not enabled need is_enabled: true in the same patch; the English card of a public application is created by its first save. Lists replace the saved list as a whole. Plan shows the current and the new value of every field in the patch. ${LAST_WRITE_WINS}`,
+      z
+        .object({
+          mode,
+          partner_id: partnerId,
+          marketplace_app_id: marketplaceAppId,
+          locale_id: localeId,
+          patch: localePatch,
+        })
+        .strict(),
+      { destructive: true },
+      async ({ mode: applyMode, partner_id, marketplace_app_id, locale_id, patch }) => {
+        const operation = 'v3_update_publication_locale';
+        const path = `${appPath(partner_id, marketplace_app_id)}/publication_locales/${locale_id}`;
+        if (applyMode === 'plan') {
+          const { body } = await v3(path, {}, UNSUPPORTED_LOCALE);
+          const card = (body ?? {}) as Record<string, unknown>;
+          return {
+            ...planned({
+              operation,
+              method: 'PATCH',
+              path,
+              body: patch,
+              ...(patch.is_enabled === false
+                ? {
+                    warning: 'Disables this language of the card; its texts are kept.',
+                  }
+                : {}),
+            }),
+            language: card.code,
+            changes: Object.fromEntries(
+              Object.entries(patch).map(([field, proposed]) => [
+                field,
+                { current: card[field] ?? null, proposed },
+              ])
+            ),
+            consequences: [LAST_WRITE_WINS],
+          };
+        }
+        const updated = await v3(
+          path,
+          { method: 'PATCH', body: patch, contentType: 'application/merge-patch+json' },
+          UNSUPPORTED_LOCALE
+        );
+        return bodyResult(operation, updated.body);
+      }
+    ),
+    tool(
       'integrations_hub_v3_submit_publication',
-      'Plan or submit the marketplace card of a v3 application for moderation. After submission country_ids can no longer change. When the card is incomplete the result lists the readiness sections with the issues to fix. Apply requires the exact confirmation phrase shown by plan.',
+      `Plan or submit the marketplace card of a v3 application for moderation. After submission country_ids can no longer change. When the card is incomplete the result lists the readiness sections with the issues to fix. ${CARD_TEXTS} Apply requires the exact confirmation phrase shown by plan.`,
       z
         .object({
           mode,
@@ -569,7 +738,8 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
             operation,
             readiness: (body as { readiness?: { sections?: unknown } }).readiness?.sections,
             problem: error.problem,
-            message: `The card is not ready for moderation: fix the sections whose status is fix or blocks. ${HUB_ONLY}`,
+            message:
+              'The card is not ready for moderation: fix the sections whose status is fix or blocks. details and connection: integrations_hub_v3_update_publication; description_en and translations: integrations_hub_v3_update_publication_locale; developer_profile: integrations_hub_update_developer_account.',
           };
         }
       }

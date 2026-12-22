@@ -1883,8 +1883,34 @@
     }
   },
   {
+    "name": "integrations_hub_v3_create_image_upload",
+    "description": "Get a one-time address for uploading one image of a v3 application: the card logo or a gallery image. This call sends no file. Step 2 is yours: replace <path-to-file> in curl_command and run it in a shell, or send the same request with any HTTP client; it answers 201 with url, width and height. Pass url as logo_url to integrations_hub_v3_create_publication or integrations_hub_v3_update_publication, or as an image of promo_materials to integrations_hub_v3_update_publication_locale. The file is a PNG or JPEG of at most 12 MiB and 25 megapixels; an image with a side over 1920 pixels is scaled down. For a logo, warn the user when width and height differ: it is accepted, but it is not square. The token works once and for 15 minutes: after 401, 422 or 500 on step 2 call this tool again; after 413 send a smaller file with the same command. Without a shell or an HTTP client, upload the image in the Developer Hub.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "partner_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Developer account ID: the same partner_id the v1 tools use; sent to API v3 as developer_id"
+        },
+        "marketplace_app_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "V3 marketplace application ID"
+        }
+      },
+      "required": ["partner_id", "marketplace_app_id"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "integrations_hub_v3_create_publication",
-    "description": "Plan or create the marketplace card of a v3 application with its first section (at least one field). Category and country ids come from integrations_hub_get_catalog_metadata. Card translations and the logo upload are done in the Developer Hub; this server cannot change them. logo_url accepts only the address of a logo already uploaded there.",
+    "description": "Plan or create the marketplace card of a v3 application with its first section (at least one field). Category and country ids come from integrations_hub_get_catalog_metadata. The English description and the translations are saved with integrations_hub_v3_update_publication_locale, one language at a time. logo_url accepts only an image uploaded to Altegio: upload the file with integrations_hub_v3_create_image_upload.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -1912,7 +1938,7 @@
           "type": "object",
           "properties": {
             "logo_url": {
-              "description": "URL of a logo already uploaded in the Developer Hub, or null to remove it",
+              "description": "URL returned by the upload of integrations_hub_v3_create_image_upload or uploaded in the Developer Hub; null removes the logo",
               "anyOf": [{ "type": "string", "maxLength": 255, "format": "uri" }, { "type": "null" }]
             },
             "slug": {
@@ -2099,6 +2125,32 @@
     }
   },
   {
+    "name": "integrations_hub_v3_list_publication_locales",
+    "description": "List the language cards of the marketplace card of a v3 application, one per supported language; a language without a saved card has is_enabled false and empty fields. The id of an item is the locale_id of integrations_hub_v3_update_publication_locale. required_by_country_ids names the countries of the card that require the language. The English card fills the readiness section description_en, the required languages fill translations. 404 when the publication card has not been created yet.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "partner_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Developer account ID: the same partner_id the v1 tools use; sent to API v3 as developer_id"
+        },
+        "marketplace_app_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "V3 marketplace application ID"
+        }
+      },
+      "required": ["partner_id", "marketplace_app_id"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "integrations_hub_v3_replace_app_redirect_uris",
     "description": "Plan or replace the full list of redirect URIs of the OAuth client of a v3 application. The list is sent whole and replaces the saved one at once: team members can no longer sign in through an address left out, and with [] nobody can sign in to the application. Send up to 10 unique addresses: an absolute HTTPS URL, or an HTTP URL on a loopback address for native and CLI clients; wildcards, fragments and credentials are refused. Plan shows the current and the new list. Apply requires the exact confirmation phrase shown by plan.",
     "readOnly": false,
@@ -2181,7 +2233,7 @@
   },
   {
     "name": "integrations_hub_v3_submit_publication",
-    "description": "Plan or submit the marketplace card of a v3 application for moderation. After submission country_ids can no longer change. When the card is incomplete the result lists the readiness sections with the issues to fix. Apply requires the exact confirmation phrase shown by plan.",
+    "description": "Plan or submit the marketplace card of a v3 application for moderation. After submission country_ids can no longer change. When the card is incomplete the result lists the readiness sections with the issues to fix. The English description and the translations are saved with integrations_hub_v3_update_publication_locale, one language at a time. Apply requires the exact confirmation phrase shown by plan.",
     "readOnly": false,
     "destructive": true,
     "inputSchema": {
@@ -2339,7 +2391,7 @@
   },
   {
     "name": "integrations_hub_v3_update_publication",
-    "description": "Plan or change the marketplace card of a v3 application with a merge patch; a field set to null is cleared. Category and country ids come from integrations_hub_get_catalog_metadata; country_ids cannot change after the card was submitted. Card translations and the logo upload are done in the Developer Hub; this server cannot change them.",
+    "description": "Plan or change the marketplace card of a v3 application with a merge patch; a field set to null is cleared. Category and country ids come from integrations_hub_get_catalog_metadata; country_ids cannot change after the card was submitted. The English description and the translations are saved with integrations_hub_v3_update_publication_locale, one language at a time. logo_url accepts only an image uploaded to Altegio: upload the file with integrations_hub_v3_create_image_upload.",
     "readOnly": false,
     "destructive": true,
     "inputSchema": {
@@ -2367,7 +2419,7 @@
           "type": "object",
           "properties": {
             "logo_url": {
-              "description": "URL of a logo already uploaded in the Developer Hub, or null to remove it",
+              "description": "URL returned by the upload of integrations_hub_v3_create_image_upload or uploaded in the Developer Hub; null removes the logo",
               "anyOf": [{ "type": "string", "maxLength": 255, "format": "uri" }, { "type": "null" }]
             },
             "slug": {
@@ -2433,6 +2485,124 @@
         }
       },
       "required": ["mode", "partner_id", "marketplace_app_id", "patch"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "integrations_hub_v3_update_publication_locale",
+    "description": "Plan or change one language card of a v3 application with a merge patch: texts, questions, gallery, and is_enabled to enable or disable the language. Fields of a language that is not enabled need is_enabled: true in the same patch; the English card of a public application is created by its first save. Lists replace the saved list as a whole. Plan shows the current and the new value of every field in the patch. There is no concurrent-edit check: for the fields sent the last write wins, over edits made in the Developer Hub too.",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["plan", "apply"],
+          "description": "Use plan to preview without writing; use apply to send the mutation"
+        },
+        "partner_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Developer account ID: the same partner_id the v1 tools use; sent to API v3 as developer_id"
+        },
+        "marketplace_app_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "V3 marketplace application ID"
+        },
+        "locale_id": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Language id: the id of an item of integrations_hub_v3_list_publication_locales"
+        },
+        "patch": {
+          "type": "object",
+          "properties": {
+            "is_enabled": {
+              "description": "true enables the language and creates its card when there is none; false disables it, keeps its fields and must be sent alone",
+              "type": "boolean"
+            },
+            "title": {
+              "description": "3-255 characters; Latin letters only in the English card",
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 255
+            },
+            "short_description": {
+              "description": "3-70 characters; Latin letters only in the English card",
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 70
+            },
+            "full_description": {
+              "description": "Up to 3000 characters; required for a public application",
+              "anyOf": [{ "type": "string", "maxLength": 3000 }, { "type": "null" }]
+            },
+            "features_description": {
+              "description": "Feature lines; replaces the whole saved list",
+              "anyOf": [
+                {
+                  "maxItems": 30,
+                  "type": "array",
+                  "items": { "type": "string", "maxLength": 1000 }
+                },
+                { "type": "null" }
+              ]
+            },
+            "questions": {
+              "description": "Questions and answers; replaces the whole saved list",
+              "anyOf": [
+                {
+                  "maxItems": 30,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "question": { "type": "string", "minLength": 3, "maxLength": 100 },
+                      "answer": { "type": "string", "minLength": 3, "maxLength": 1000 }
+                    },
+                    "required": ["question", "answer"],
+                    "additionalProperties": false
+                  }
+                },
+                { "type": "null" }
+              ]
+            },
+            "promo_materials": {
+              "description": "Gallery, up to 5 images and 1 video; replaces the whole saved list. An image is the url returned by the upload of integrations_hub_v3_create_image_upload, a video is an HTTPS URL; base64 is not accepted",
+              "anyOf": [
+                {
+                  "maxItems": 30,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["image", "video"] },
+                      "url": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "format": "uri",
+                        "description": "Absolute HTTPS URL"
+                      }
+                    },
+                    "required": ["type", "url"],
+                    "additionalProperties": false
+                  }
+                },
+                { "type": "null" }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Merge patch: an omitted field is kept, null clears full_description or a list"
+        }
+      },
+      "required": ["mode", "partner_id", "marketplace_app_id", "locale_id", "patch"],
       "additionalProperties": false
     }
   },
