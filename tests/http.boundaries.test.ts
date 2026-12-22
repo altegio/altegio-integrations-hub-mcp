@@ -155,6 +155,7 @@ describe('Hub grant gate over HTTP', () => {
   const grantRequests: string[] = [];
   const profileRequests: string[] = [];
   let profileDelayMs = 0;
+  let grantDelayMs = 0;
   const GRANT_URL = `${new URL(testConfig.ALTEGIO_API_V3_BASE).origin}/oauth/accessible-resources`;
   const PROFILE_URL = `${testConfig.ALTEGIO_API_BASE}/user/data`;
 
@@ -184,6 +185,7 @@ describe('Hub grant gate over HTTP', () => {
     grantRequests.length = 0;
     profileRequests.length = 0;
     profileDelayMs = 0;
+    grantDelayMs = 0;
     const nativeFetch = globalThis.fetch;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const target = String(input);
@@ -191,6 +193,7 @@ describe('Hub grant gate over HTTP', () => {
       const canWrite = authorization === 'Bearer ag_at_rw';
       if (target === GRANT_URL) {
         grantRequests.push(`${init?.method ?? 'GET'} ${authorization}`);
+        if (grantDelayMs) await new Promise((resolve) => setTimeout(resolve, grantDelayMs));
         if (authorization === 'Bearer ag_at_expired')
           return new Response(
             JSON.stringify({ title: 'Invalid token', status: 401, code: 'invalid_token' }),
@@ -670,42 +673,239 @@ describe('Hub grant gate over HTTP', () => {
     expect(Object.hasOwn(created.transports, sessionId)).toBe(true);
   });
 
-  test.each([
-    ['a body that is not JSON', '{', 400],
-    ['a body over the limit', JSON.stringify({ padding: 'x'.repeat(1_100_000) }), 413],
-  ])('%s is refused as before and still names the caller', async (_case, body, status) => {
-    await start(false);
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { ...headers, 'x-altegio-user-token': 'ag_at_read' },
-      body,
-    });
-    await response.text();
-    expect(response.status).toBe(status);
-    expect(response.headers.get('x-altegio-user-id')).toBe('42');
+  const INITIALIZE = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'gate', version: '1' },
+    },
   });
 
-  test('a full server refuses a new session as before and still names the caller', async () => {
+  function send(
+    method: string,
+    token: string,
+    options: { sessionId?: string; body?: string; path?: string; signal?: AbortSignal } = {}
+  ): Promise<Response> {
+    return fetch(`${url}${options.path ?? ''}`, {
+      method,
+      headers: {
+        ...headers,
+        'x-altegio-user-token': token,
+        ...(options.sessionId ? { 'mcp-session-id': options.sessionId } : {}),
+      },
+      body: options.body,
+      signal: options.signal,
+    });
+  }
+
+  test.each([
+    ['a body that is not JSON', 'POST', { body: '{' }, 400],
+    ['a body that is not JSON at /mcp/', 'POST', { body: '{', path: '/' }, 400],
+    [
+      'a body over the limit',
+      'POST',
+      { body: JSON.stringify({ padding: 'x'.repeat(1_100_000) }) },
+      413,
+    ],
+    ['a request without a session', 'POST', { body: '{}' }, 400],
+    ['a request of a forgotten session', 'POST', { body: '{}', sessionId: 'gone' }, 404],
+    ['a stream of a forgotten session', 'GET', { sessionId: 'gone' }, 404],
+    ['a new session on a full server', 'POST', { body: INITIALIZE }, 503],
+  ])(
+    '%s is refused without a lookup and names only a known caller',
+    async (_case, method, options, status) => {
+      await start(false, undefined, {}, { maxSessions: 1 });
+      const sessionId = await session();
+      const unknown = await send(method, 'ag_at_read', options);
+      await unknown.text();
+      expect(unknown.status).toBe(status);
+      expect(unknown.headers.get('x-altegio-user-id')).toBeNull();
+      expect(profileRequests).toEqual([]);
+
+      await listTools(sessionId, 'ag_at_read');
+      const known = await send(method, 'ag_at_read', options);
+      await known.text();
+      expect(known.status).toBe(status);
+      expect(known.headers.get('x-altegio-user-id')).toBe('42');
+      expect(profileRequests).toHaveLength(1);
+    }
+  );
+
+  test.each(['GET', 'DELETE'])('%s never waits for a lookup', async (method) => {
+    await start(false);
+    const unknown = await send(method, 'ag_at_read', { sessionId: await session() });
+    await unknown.body?.cancel();
+    expect(unknown.status).toBe(200);
+    expect(unknown.headers.get('x-altegio-user-id')).toBeNull();
+    expect(profileRequests).toEqual([]);
+
+    const sessionId = await session();
+    await listTools(sessionId, 'ag_at_read');
+    const known = await send(method, 'ag_at_read', { sessionId });
+    await known.body?.cancel();
+    expect(known.status).toBe(200);
+    expect(known.headers.get('x-altegio-user-id')).toBe('42');
+  });
+
+  test('a stream dropped and reopened during a lookup is not a conflict', async () => {
+    await start(false);
+    const sessionId = await session();
+    profileDelayMs = 200;
+    const listed = listTools(sessionId, 'ag_at_read');
+    await vi.waitFor(() => expect(profileRequests).toHaveLength(1));
+    const dropped = new AbortController();
+    const first = send('GET', 'ag_at_read', { sessionId, signal: dropped.signal }).then(
+      (response) => response.status,
+      () => 'no answer'
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    dropped.abort();
+    expect(await first).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const reopened = await send('GET', 'ag_at_read', { sessionId });
+    await reopened.body?.cancel();
+    expect(reopened.status).toBe(200);
+    await listed;
+  });
+
+  test('a client that leaves during the lookup of its initialize leaves no session behind', async () => {
     await start(false, undefined, {}, { maxSessions: 1 });
-    await session();
-    const response = await fetch(url, {
+    profileDelayMs = 150;
+    const gone = new AbortController();
+    const abandoned = send('POST', 'ag_at_read', { body: INITIALIZE, signal: gone.signal }).catch(
+      () => undefined
+    );
+    await vi.waitFor(() => expect(profileRequests).toHaveLength(1));
+    gone.abort();
+    await abandoned;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(Object.keys(created.transports)).toEqual([]);
+    expect(await session()).toEqual(expect.any(String));
+  });
+
+  const deletion = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 77,
+    method: 'tools/call',
+    params: {
+      name: 'integrations_hub_delete_developer_account',
+      arguments: deleteAccount('apply'),
+    },
+  });
+  const cancellation = (requestId: number): Record<string, unknown> => ({
+    jsonrpc: '2.0',
+    method: 'notifications/cancelled',
+    params: { requestId },
+  });
+  const cancel = (
+    sessionId: string,
+    requestId: number,
+    extra: Record<string, unknown> = {},
+    token = 'ag_at_rw'
+  ): Promise<Response> =>
+    send('POST', token, {
+      sessionId,
+      body: JSON.stringify({ ...cancellation(requestId), ...extra }),
+    });
+
+  test.each([
+    ['the identity lookup', 200, 0, profileRequests],
+    ['the grant check', 0, 200, grantRequests],
+  ])('a write cancelled during %s is never sent', async (_case, profile, grant, waiting) => {
+    await start(true);
+    const sessionId = await session();
+    profileDelayMs = profile;
+    grantDelayMs = grant;
+    const write = send('POST', 'ag_at_rw', { sessionId, body: deletion });
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    expect((await cancel(sessionId, 77)).status).toBe(202);
+    const response = await write;
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('"isError":true');
+    expect(v1Requests).toEqual([]);
+  });
+
+  test.each([
+    ['another request', { params: { requestId: 78 } }, false, 202],
+    ['the same id in another session', {}, true, 202],
+    ['a message that is not JSON-RPC', { jsonrpc: undefined }, false, 400],
+    ['a request instead of a notification', { id: 5 }, false, 200],
+  ])('a cancellation of %s stops nothing', async (_case, extra, otherSession, status) => {
+    await start(true);
+    const sessionId = await session();
+    const from = otherSession ? await session() : sessionId;
+    grantDelayMs = 300;
+    const write = send('POST', 'ag_at_rw', { sessionId, body: deletion });
+    await vi.waitFor(() => expect(grantRequests).toHaveLength(1));
+    const answered = await cancel(from, 77, extra);
+    await answered.text();
+    expect(answered.status).toBe(status);
+    expect(v1Requests).toEqual([]);
+    await (await write).text();
+    expect(v1Requests).toEqual(['DELETE /api/v1/marketplace/developers/companies/3']);
+  });
+
+  test('cancelling one call of a refused batch does not make the rest of it run', async () => {
+    await start(true);
+    const sessionId = await session();
+    grantDelayMs = 200;
+    const other = { ...JSON.parse(deletion), id: 76 };
+    const body = JSON.stringify([null, other, JSON.parse(deletion)]);
+    const batch = send('POST', 'ag_at_rw', { sessionId, body });
+    await vi.waitFor(() => expect(grantRequests).toHaveLength(1));
+    await cancel(sessionId, 76);
+    expect((await batch).status).toBe(400);
+    expect(v1Requests).toEqual([]);
+  });
+
+  test('a refused token is still answered with 401 when its call was cancelled', async () => {
+    await start(true);
+    const sessionId = await session();
+    grantDelayMs = 200;
+    const write = send('POST', 'ag_at_expired', { sessionId, body: deletion });
+    await vi.waitFor(() => expect(grantRequests).toHaveLength(1));
+    expect((await cancel(sessionId, 77, {}, 'ag_at_expired')).status).toBe(202);
+    const response = await write;
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('invalid_token');
+  });
+
+  test('a cancellation that comes in a batch does not wait for a lookup either', async () => {
+    await start(true);
+    const sessionId = await session();
+    grantDelayMs = 100;
+    const write = send('POST', 'ag_at_rw', { sessionId, body: deletion });
+    await vi.waitFor(() => expect(grantRequests).toHaveLength(1));
+    profileDelayMs = 300;
+    const body = JSON.stringify([cancellation(77), { jsonrpc: '2.0', id: 6, method: 'ping' }]);
+    const batch = await send('POST', 'ag_at_refreshed', { sessionId, body });
+    expect(batch.status).toBe(200);
+    await batch.text();
+    await (await write).text();
+    expect(v1Requests).toEqual([]);
+    expect(profileRequests).toHaveLength(1);
+  });
+
+  test('a cancellation does not wait for a lookup of its own', async () => {
+    await start(true);
+    const sessionId = await session();
+    expect((await cancel(sessionId, 77)).status).toBe(202);
+    expect(profileRequests).toEqual([]);
+  });
+
+  test('an error outside the MCP route names nobody', async () => {
+    await start(false);
+    await listTools(await session(), 'ag_at_read');
+    const response = await fetch(url.replace('/mcp', '/health'), {
       method: 'POST',
       headers: { ...headers, 'x-altegio-user-token': 'ag_at_read' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2025-11-25',
-          capabilities: {},
-          clientInfo: { name: 'gate', version: '1' },
-        },
-      }),
+      body: '{',
     });
-    await response.text();
-    expect(response.status).toBe(503);
-    expect(response.headers.get('retry-after')).toBe('60');
-    expect(response.headers.get('x-altegio-user-id')).toBe('42');
+    expect(response.status).toBe(400);
+    expect(response.headers.get('x-altegio-user-id')).toBeNull();
   });
 
   test.each([

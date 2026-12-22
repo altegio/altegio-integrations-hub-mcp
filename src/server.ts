@@ -151,15 +151,19 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
       ? parseRequestContext(Object.fromEntries(extra.http.req.headers))
       : received;
     try {
+      const signal = received?.cancelled?.has(extra.mcpReq.id)
+        ? AbortSignal.abort()
+        : extra.mcpReq.signal;
       const done = await runWithContext(
         {
           ...caller,
           // The grant the HTTP layer fetched for this same request and token, never another's.
           hubGrant: received?.userToken === caller?.userToken ? received?.hubGrant : undefined,
-          signal: extra.mcpReq.signal,
+          signal,
         },
         async () => {
           await gate?.assert(!spec.readOnly && args.mode === 'apply' ? 'write' : 'read');
+          signal.throwIfAborted();
           return spec.handler(args, { correlation: callCorrelation(server, extra) });
         }
       );

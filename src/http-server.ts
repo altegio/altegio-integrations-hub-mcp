@@ -8,11 +8,12 @@ import { isInitializeRequest } from '@modelcontextprotocol/server';
 import { loadConfig, type Config } from './config.js';
 import { parseRequestContext, runWithContext } from './context.js';
 import { createServer } from './server.js';
-import { CallerIdentity, nameCaller } from './caller-identity.js';
+import { CallerIdentity, nameCaller, nameKnownCaller } from './caller-identity.js';
 import { MarketplaceClient } from './client.js';
 import { MarketplaceError } from './errors.js';
 import { FEEDBACK_TOOL } from './feedback.js';
 import { HubGrantGate, SIGN_IN_EXPIRED } from './hub-grant.js';
+import { HeldRequests, isRequest } from './held-requests.js';
 import { HttpSessionBudget, type HttpSessionLease } from './http-sessions.js';
 import { requestGuards } from './http-guards.js';
 
@@ -93,6 +94,10 @@ export function createApp(
     : undefined;
   const name = (request: express.Request, response: express.Response): Promise<void> =>
     callerIdentity ? nameCaller(callerIdentity, request, response) : Promise.resolve();
+  const nameKnown = (request: express.Request, response: express.Response): void => {
+    if (callerIdentity) nameKnownCaller(callerIdentity, request, response);
+  };
+  const heldRequests = new HeldRequests();
   const hubGrantGate = config.INTEGRATIONS_HUB_REQUIRE_HUB_GRANT
     ? new HubGrantGate(new MarketplaceClient({ ...config, ALTEGIO_USER_TOKEN: undefined }))
     : undefined;
@@ -114,9 +119,11 @@ export function createApp(
         },
       });
       const createdTransport = transport;
+      // The MCP server keeps this handler and calls it before its own.
+      transport.onmessage = (message): void => heldRequests.accept(createdTransport, message);
       const lease = budget.acquire(() => createdTransport.close());
       if (!lease) {
-        await name(request, response);
+        nameKnown(request, response);
         response.setHeader('Retry-After', '60');
         response.status(503).json({
           jsonrpc: '2.0',
@@ -133,52 +140,67 @@ export function createApp(
       initializing = true;
     }
     if (!transport) {
-      await name(request, response);
+      nameKnown(request, response);
       rejectSessionlessRequest(response, sessionId);
       return;
     }
     const lease = leases.get(transport);
     retainForResponse(lease, response);
-    await name(request, response);
     const context = parseRequestContext(request.headers);
-    if (hubGrantGate && context.userToken && isGatedToolCall(request.body)) {
-      // Fetched here, before the transport answers 200: only an HTTP 401 makes the host refresh
-      // its token. The tool call reuses this answer instead of asking again.
-      const grant = hubGrantGate.scopes(context.userToken);
-      const refusal: unknown = await grant.then(
-        () => undefined,
-        (error: unknown) => error
-      );
-      if (refusal instanceof MarketplaceError && refusal.status === 401) {
-        response.setHeader('WWW-Authenticate', refusedTokenChallenge(config.MCP_PUBLIC_BASE_URL));
-        response.status(401).json({
-          jsonrpc: '2.0',
-          id: requestId,
-          error: { code: -32001, message: SIGN_IN_EXPIRED },
-        });
+    const held = heldRequests.hold(transport, request.body);
+    context.cancelled = held.cancelled;
+    try {
+      // Only a lone request waits: anything else may carry the cancellation of a running call.
+      if (isRequest(request.body)) await name(request, response);
+      else nameKnown(request, response);
+      if (hubGrantGate && context.userToken && isGatedToolCall(request.body)) {
+        // Fetched here, before the transport answers 200: only an HTTP 401 makes the host refresh
+        // its token. The tool call reuses this answer instead of asking again.
+        const grant = hubGrantGate.scopes(context.userToken);
+        const refusal: unknown = await grant.then(
+          () => undefined,
+          (error: unknown) => error
+        );
+        if (refusal instanceof MarketplaceError && refusal.status === 401) {
+          response.setHeader('WWW-Authenticate', refusedTokenChallenge(config.MCP_PUBLIC_BASE_URL));
+          response.status(401).json({
+            jsonrpc: '2.0',
+            id: requestId,
+            error: { code: -32001, message: SIGN_IN_EXPIRED },
+          });
+          return;
+        }
+        context.hubGrant = grant;
+      }
+      if (initializing && response.destroyed) {
+        // The client left before it could learn its session ID: nobody could use or end the session.
+        lease?.release();
+        await transport.close();
         return;
       }
-      context.hubGrant = grant;
-    }
-    try {
-      // A local stdio credential must never become the fallback identity of an HTTP caller.
-      if (initializing)
-        await createServer({ ...config, ALTEGIO_USER_TOKEN: undefined }, { hubGrantGate }).connect(
-          transport
+      try {
+        // A local stdio credential must never become the fallback identity of an HTTP caller.
+        if (initializing)
+          await createServer(
+            { ...config, ALTEGIO_USER_TOKEN: undefined },
+            { hubGrantGate }
+          ).connect(transport);
+        await runWithContext(context, () =>
+          transport!.handleRequest(request, response, request.body)
         );
-      await runWithContext(context, () =>
-        transport!.handleRequest(request, response, request.body)
-      );
-      if (initializing && !transport.sessionId) {
-        lease?.release();
-        await transport.close();
+        if (initializing && !transport.sessionId) {
+          lease?.release();
+          await transport.close();
+        }
+      } catch (error) {
+        if (initializing) {
+          lease?.release();
+          await transport.close();
+        }
+        throw error;
       }
-    } catch (error) {
-      if (initializing) {
-        lease?.release();
-        await transport.close();
-      }
-      throw error;
+    } finally {
+      held.release();
     }
   });
 
@@ -187,30 +209,30 @@ export function createApp(
       const sessionId = request.header('mcp-session-id');
       const transport = sessionTransport(transports, sessionId);
       if (!transport) {
-        await name(request, response);
+        nameKnown(request, response);
         rejectSessionlessRequest(response, sessionId);
         return;
       }
       retainForResponse(leases.get(transport), response);
-      await name(request, response);
+      nameKnown(request, response);
       await runWithContext(parseRequestContext(request.headers), () =>
         transport.handleRequest(request, response)
       );
     });
   }
-  const errorHandler: express.ErrorRequestHandler = async (
+  const errorHandler: express.ErrorRequestHandler = (
     error: unknown,
     request,
     response,
     _next
-  ): Promise<void> => {
+  ): void => {
     void _next;
     if (response.headersSent) {
       response.destroy();
       return;
     }
-    // A body that did not parse, or was too large: no session is held, so naming cannot cost one.
-    if (request.path === '/mcp') await name(request, response);
+    // Only the MCP route has checked the Host and Origin.
+    if (/^\/mcp\/?$/i.test(request.path)) nameKnown(request, response);
     const status = (error as { status?: number })?.status;
     response.status(status === 400 || status === 413 ? status : 500).json({
       jsonrpc: '2.0',

@@ -12,6 +12,12 @@ const KNOWN_MS = 60 * 60_000;
 const UNKNOWN_MS = 60_000;
 const LOOKUP_TIMEOUT_MS = 2_000;
 const MAX_REMEMBERED = 10_000;
+/** The proxy forwards any `ag_at_` string unverified, so strangers can start lookups. As in Pro. */
+const MAX_LOOKUPS = 32;
+
+function tokenKey(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
 
 export interface Caller {
   userId: string;
@@ -28,10 +34,10 @@ export interface Caller {
  *
  * Telemetry only: a failed or slow lookup names nobody and never changes the answer. A person is
  * kept per token for an hour, a failed lookup for a minute, and overlapping requests of one token
- * share one lookup.
+ * share one lookup. Beyond 32 lookups at once a new token goes unnamed until a later request.
  */
 export class CallerIdentity {
-  private readonly known = new Map<string, { caller?: Caller; until: number }>();
+  private readonly remembered = new Map<string, { caller?: Caller; until: number }>();
   private readonly inFlight = new Map<string, Promise<Caller | undefined>>();
 
   constructor(
@@ -40,12 +46,18 @@ export class CallerIdentity {
     private readonly timeoutMs = LOOKUP_TIMEOUT_MS
   ) {}
 
+  /** The person an earlier lookup named. Never asks, so it costs nothing to call. */
+  known(token: string): Caller | undefined {
+    return this.recall(tokenKey(token))?.caller;
+  }
+
   find(token: string): Promise<Caller | undefined> {
-    const key = createHash('sha256').update(token).digest('hex');
-    const kept = this.known.get(key);
-    if (kept && kept.until > this.now()) return Promise.resolve(kept.caller);
+    const key = tokenKey(token);
+    const kept = this.recall(key);
+    if (kept) return Promise.resolve(kept.caller);
     const running = this.inFlight.get(key);
     if (running) return running;
+    if (this.inFlight.size >= MAX_LOOKUPS) return Promise.resolve(undefined);
     const lookup = this.load(token)
       .then((caller) => {
         this.remember(key, caller);
@@ -54,6 +66,11 @@ export class CallerIdentity {
       .finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, lookup);
     return lookup;
+  }
+
+  private recall(key: string): { caller?: Caller } | undefined {
+    const kept = this.remembered.get(key);
+    return kept && kept.until > this.now() ? kept : undefined;
   }
 
   private async load(token: string): Promise<Caller | undefined> {
@@ -74,29 +91,50 @@ export class CallerIdentity {
   }
 
   private remember(key: string, caller: Caller | undefined): void {
-    this.known.delete(key);
-    this.known.set(key, { caller, until: this.now() + (caller ? KNOWN_MS : UNKNOWN_MS) });
-    if (this.known.size > MAX_REMEMBERED) {
-      const oldest = this.known.keys().next().value;
-      if (oldest !== undefined) this.known.delete(oldest);
+    this.remembered.delete(key);
+    this.remembered.set(key, { caller, until: this.now() + (caller ? KNOWN_MS : UNKNOWN_MS) });
+    if (this.remembered.size > MAX_REMEMBERED) {
+      const oldest = this.remembered.keys().next().value;
+      if (oldest !== undefined) this.remembered.delete(oldest);
     }
   }
 }
 
+function accessToken(request: Request): string | undefined {
+  const header = request.headers['x-altegio-user-token'];
+  const token = (Array.isArray(header) ? header[0] : header)?.trim();
+  return token?.startsWith(ACCESS_TOKEN_PREFIX) ? token : undefined;
+}
+
+function setCaller(response: Response, caller: Caller | undefined): void {
+  if (!caller || response.headersSent) return;
+  response.setHeader('X-Altegio-User-Id', caller.userId);
+  if (caller.email) response.setHeader('X-Altegio-User-Email', caller.email);
+}
+
 /**
- * Names the person behind an `ag_at_` request in `X-Altegio-User-Id` and `X-Altegio-User-Email`.
- * Call it once the request holds its session: a lookup must not let an idle session close under it.
+ * Names the person behind an `ag_at_` request in `X-Altegio-User-Id` and `X-Altegio-User-Email`,
+ * asking Altegio about a token it does not know yet. Call it once the request holds its session: a
+ * lookup must not let an idle session close under it.
  */
 export async function nameCaller(
   identity: CallerIdentity,
   request: Request,
   response: Response
 ): Promise<void> {
-  const header = request.headers['x-altegio-user-token'];
-  const token = (Array.isArray(header) ? header[0] : header)?.trim();
-  if (!token?.startsWith(ACCESS_TOKEN_PREFIX)) return;
-  const caller = await identity.find(token);
-  if (!caller || response.headersSent) return;
-  response.setHeader('X-Altegio-User-Id', caller.userId);
-  if (caller.email) response.setHeader('X-Altegio-User-Email', caller.email);
+  const token = accessToken(request);
+  if (token) setCaller(response, await identity.find(token));
+}
+
+/**
+ * The same headers from an earlier lookup only, for answers that must not wait or cause a request:
+ * refusals, which anyone can provoke, and the stream and the end of a session.
+ */
+export function nameKnownCaller(
+  identity: CallerIdentity,
+  request: Request,
+  response: Response
+): void {
+  const token = accessToken(request);
+  if (token) setCaller(response, identity.known(token));
 }

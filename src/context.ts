@@ -6,6 +6,8 @@ export interface RequestContext {
   signal?: AbortSignal;
   /** The Integrations Hub scopes the HTTP layer already fetched for this request. */
   hubGrant?: Promise<Set<string>>;
+  /** The requests of this body that were cancelled before the MCP server saw them. */
+  cancelled?: ReadonlySet<unknown>;
 }
 
 type HeaderBag = Record<string, string | string[] | undefined>;
