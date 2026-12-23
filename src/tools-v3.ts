@@ -171,6 +171,7 @@ const appFrame = z
       .describe('Up to 30 characters, shown to the staff; required for an enabled place'),
     url: httpsUrl
       .max(255)
+      .or(z.literal(''))
       .nullable()
       .optional()
       .describe('HTTPS address of the page the frame opens; required for an enabled place'),
@@ -293,7 +294,7 @@ function hint(error: MarketplaceError): string | undefined {
   if (error.status === 403 && error.problem?.code === 'missing_scope')
     return `This connection lacks the required scope${error.problem.detail ? ` (${error.problem.detail})` : ''}; sign in again and approve Integrations Hub access.`;
   if (error.status === 404)
-    return 'Either this connection has no Integrations Hub access, the developer account or application is not yours, or the publication card does not exist yet.';
+    return 'Either this connection has no Integrations Hub access, the developer account or application is not yours, the application is a v1 one, or, for the publication card and its languages, the card does not exist yet.';
   return undefined;
 }
 

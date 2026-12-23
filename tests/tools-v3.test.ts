@@ -168,6 +168,7 @@ describe('v3 read tools', () => {
     expect(error.message).toMatch(/no Integrations Hub access/);
     expect(error.message).toMatch(/not yours/);
     expect(error.message).toMatch(/publication card/);
+    expect(error.message).toMatch(/a v1 one/);
   });
 });
 
@@ -849,7 +850,7 @@ describe('v3 app frames', () => {
       frames: [
         client48,
         { place: 'service', is_enabled: false, title: 'Documents', url },
-        { place: 'employee', is_enabled: false, title: ' ', url: null },
+        { place: 'employee', is_enabled: false, title: ' ', url: '' },
       ],
     });
     expect(result).toMatchObject({

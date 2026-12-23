@@ -2231,10 +2231,15 @@
                 "description": "HTTPS address of the page the frame opens; required for an enabled place",
                 "anyOf": [
                   {
-                    "type": "string",
-                    "maxLength": 255,
-                    "format": "uri",
-                    "description": "Absolute HTTPS URL"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 255,
+                        "format": "uri",
+                        "description": "Absolute HTTPS URL"
+                      },
+                      { "type": "string", "const": "" }
+                    ]
                   },
                   { "type": "null" }
                 ]
