@@ -494,7 +494,7 @@ describe('v3 write tools', () => {
     const { message } = result as { message: string };
     expect(message).toContain('integrations_hub_v3_update_publication_locale');
     expect(message).toContain('integrations_hub_update_developer_account');
-    expect(message).not.toMatch(/Developer Hub/);
+    expect(message).toContain('the Developer Hub when you use a personal API key');
   });
 
   test('submit passes other failures through', async () => {

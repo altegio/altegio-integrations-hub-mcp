@@ -124,7 +124,7 @@ npm run start:http
 
 Health: `GET http://localhost:8094/health`. MCP Streamable HTTP: `/mcp`. For local stdio, set `ALTEGIO_USER_TOKEN` and run `node dist/index.js`. HTTP requires the authenticated caller token on each request and never uses the stdio token.
 
-Stdio with a personal API key: set `ALTEGIO_USER_TOKEN` to a personal API key that has Integrations Hub access and leave `ALTEGIO_PARTNER_TOKEN` empty. Only the v3 tools work this way, because API v1 does not accept API keys. Take the developer account id and the category and country ids for the publication card from the Developer Hub. Keep the HTTP backend behind your trusted authentication proxy; see [SECURITY.md](SECURITY.md).
+Stdio with a personal API key: set `ALTEGIO_USER_TOKEN` to a personal API key that has Integrations Hub access and leave `ALTEGIO_PARTNER_TOKEN` empty. Only the v3 tools work this way, because API v1 does not accept API keys. Take the developer account id and the category and country ids for the publication card from the Developer Hub, and fill in the developer profile there: a card is not accepted for moderation without it. Keep the HTTP backend behind your trusted authentication proxy; see [SECURITY.md](SECURITY.md).
 
 Local HTTP binds to `127.0.0.1`; `MCP_HTTP_HOST` controls the bind address. `MCP_HTTP_ALLOWED_HOSTS` accepts comma-separated hostnames (default `localhost,mcp.alteg.io`); IP literals are accepted for private backend routing. `MCP_HTTP_ALLOWED_ORIGINS` is an exact comma-separated origin allowlist (default `https://mcp.alteg.io,https://claude.ai,https://chatgpt.com`). Requests without Origin are allowed; unlisted origins and hostnames are rejected before session creation. These checks do not authenticate a proxy.
 

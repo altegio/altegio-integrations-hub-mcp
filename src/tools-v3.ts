@@ -858,7 +858,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
             readiness: (body as { readiness?: { sections?: unknown } }).readiness?.sections,
             problem: error.problem,
             message:
-              'The card is not ready for moderation: fix the sections whose status is fix or blocks. details and connection: integrations_hub_v3_update_publication; description_en and translations: integrations_hub_v3_update_publication_locale; developer_profile: integrations_hub_update_developer_account.',
+              'The card is not ready for moderation: fix the sections whose status is fix or blocks. details and connection: integrations_hub_v3_update_publication; description_en and translations: integrations_hub_v3_update_publication_locale; developer_profile: integrations_hub_update_developer_account, or the Developer Hub when you use a personal API key.',
           };
         }
       }
