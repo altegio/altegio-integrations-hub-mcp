@@ -135,6 +135,57 @@ const publicationFields = z
   })
   .strict();
 
+const framePlace = z
+  .enum(['appointment', 'client', 'digital_schedule', 'admin_page', 'service', 'employee'])
+  .describe(
+    'appointment: tab of the appointment window; client: tab of the client card; digital_schedule: panel of the digital schedule; admin_page: page in an admin menu section; service: tab in the service settings; employee: tab in the team member settings'
+  );
+const menuSection = z.enum([
+  'overview',
+  'staff',
+  'clients',
+  'online',
+  'services',
+  'storage',
+  'digital_payments',
+  'finances',
+  'salary',
+  'notifications',
+  'loyalty',
+  'resources',
+]);
+
+const appFrame = z
+  .object({
+    place: framePlace,
+    is_enabled: z
+      .boolean()
+      .describe(
+        'Whether installed businesses see the place; false keeps its title and url, but a disabled place with both empty is deleted'
+      ),
+    title: z
+      .string()
+      .max(30)
+      .nullable()
+      .optional()
+      .describe('Up to 30 characters, shown to the staff; required for an enabled place'),
+    url: httpsUrl
+      .max(255)
+      .nullable()
+      .optional()
+      .describe('HTTPS address of the page the frame opens; required for an enabled place'),
+    show_in_appointment: z
+      .boolean()
+      .nullable()
+      .optional()
+      .describe('Only for client: also show the client tab in the appointment window'),
+    menu_section: menuSection
+      .nullable()
+      .optional()
+      .describe('Only for admin_page and required for an enabled one: the admin menu section'),
+  })
+  .strict();
+
 const localeId = positiveId.describe(
   'Language id: the id of an item of integrations_hub_v3_list_publication_locales'
 );
@@ -203,6 +254,8 @@ const NARROWING =
   'Narrowing takes effect at once: removed scopes are revoked from every live installation.';
 const WIDENING =
   'Widening deletes the pending installations and reaches a live installation only when the business installs the application again.';
+const FRAMES =
+  'The list replaces every saved place: a place left out is deleted, [] deletes all of them. Changes reach businesses that already installed the application, without reinstalling.';
 const REDIRECT_URIS =
   'The list is sent whole and replaces the saved one at once: team members can no longer sign in through an address left out, and with [] nobody can sign in to the application.';
 const SECRETS =
@@ -616,6 +669,72 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
           contentType: 'application/merge-patch+json',
         });
         return bodyResult(operation, updated.body);
+      }
+    ),
+    tool(
+      'integrations_hub_v3_get_app_frames',
+      'Get the places in Altegio where a v3 application opens its page in a frame: tabs of the appointment window, client card, service and team member settings, the digital schedule panel and the page in an admin menu section. Lists saved places only, enabled and disabled; an application without places returns an empty list.',
+      z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
+      { readOnly: true },
+      async ({ partner_id, marketplace_app_id }) =>
+        (await v3(`${appPath(partner_id, marketplace_app_id)}/frames`)).body
+    ),
+    tool(
+      'integrations_hub_v3_replace_app_frames',
+      `Plan or replace the full set of places of a v3 application. ${FRAMES} To change one place, read integrations_hub_v3_get_app_frames and send all its places back (without the object field) with that one changed. Plan shows the current and the new set, and which places are deleted or turned off. Apply requires the exact confirmation phrase shown by plan.`,
+      z
+        .object({
+          mode,
+          partner_id: partnerId,
+          marketplace_app_id: marketplaceAppId,
+          frames: z
+            .array(appFrame)
+            .refine((items) => new Set(items.map(({ place }) => place)).size === items.length, {
+              message: 'Each place may appear once',
+            })
+            .describe('The complete new set of places'),
+          confirmation: z
+            .string()
+            .optional()
+            .describe('Exact phrase shown by plan mode and required by apply mode'),
+        })
+        .strict(),
+      { destructive: true },
+      async ({ mode: applyMode, partner_id, marketplace_app_id, frames, confirmation }) => {
+        const operation = 'v3_replace_app_frames';
+        const path = `${appPath(partner_id, marketplace_app_id)}/frames`;
+        const phrase = `REPLACE FRAMES FOR V3 APP ${marketplace_app_id}`;
+        if (applyMode === 'plan') {
+          const { body } = await v3(path);
+          const { data } = (body ?? {}) as { data?: unknown };
+          const current = Array.isArray(data)
+            ? (data as Array<{ place: string; is_enabled: boolean }>)
+            : [];
+          const kept = new Map<string, boolean>(
+            frames
+              .filter(({ is_enabled, title, url }) => is_enabled || title?.trim() || url)
+              .map(({ place, is_enabled }) => [place, is_enabled])
+          );
+          return {
+            ...planned({
+              operation,
+              method: 'PUT',
+              path,
+              body: { frames },
+              warning: `Full replacement. Apply requires: ${phrase}`,
+            }),
+            current_frames: current,
+            proposed_frames: frames,
+            deleted: current.map(({ place }) => place).filter((place) => !kept.has(place)),
+            turned_off: current
+              .filter(({ place, is_enabled }) => is_enabled && kept.get(place) === false)
+              .map(({ place }) => place),
+            consequences: [FRAMES],
+          };
+        }
+        requireConfirmation(confirmation, phrase);
+        const replaced = await v3(path, { method: 'PUT', body: { frames } });
+        return bodyResult(operation, replaced.body);
       }
     ),
     tool(
