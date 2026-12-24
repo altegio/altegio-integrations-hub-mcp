@@ -2,8 +2,31 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { once } from 'node:events';
-import { createApp } from '../src/http-server.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { feedbackLog } from '../src/feedback.js';
+import { loadConfig, type Config } from '../src/config.js';
+import { createApp, refusedTokenChallenge } from '../src/http-server.js';
 import { testConfig } from './helpers.js';
+
+/** JSON-RPC messages of an SSE response, in order. */
+async function* sseMessages(response: Response): AsyncGenerator<unknown> {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for await (const chunk of response.body!) {
+    buffer += decoder.decode(chunk as Uint8Array, { stream: true });
+    let end: number;
+    while ((end = buffer.indexOf('\n\n')) !== -1) {
+      const data = buffer
+        .slice(0, end)
+        .split('\n')
+        .find((line) => line.startsWith('data: '));
+      buffer = buffer.slice(end + 2);
+      if (data) yield JSON.parse(data.slice('data: '.length));
+    }
+  }
+}
 
 describe('HTTP request boundaries', () => {
   let server: Server;
@@ -116,5 +139,612 @@ describe('HTTP request boundaries', () => {
       'Bearer partner-test-token, User caller-a',
       'Bearer partner-test-token, User caller-b',
     ]);
+  });
+});
+
+describe('Hub grant gate over HTTP', () => {
+  let server: Server;
+  let created: ReturnType<typeof createApp>;
+  let url: string;
+  const headers = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+  };
+  const v1Requests: string[] = [];
+  const v3Requests: string[] = [];
+  const grantRequests: string[] = [];
+  const profileRequests: string[] = [];
+  let profileDelayMs = 0;
+  const GRANT_URL = `${new URL(testConfig.ALTEGIO_API_V3_BASE).origin}/oauth/accessible-resources`;
+  const PROFILE_URL = `${testConfig.ALTEGIO_API_BASE}/user/data`;
+
+  async function start(
+    flag: boolean,
+    stateDirectory?: string,
+    overrides: Partial<Config> = {},
+    appOptions: Parameters<typeof createApp>[1] = {}
+  ): Promise<void> {
+    created = createApp(
+      {
+        ...testConfig,
+        INTEGRATIONS_HUB_REQUIRE_HUB_GRANT: flag,
+        ...(stateDirectory ? { INTEGRATIONS_HUB_MCP_STATE_DIR: stateDirectory } : {}),
+        ...overrides,
+      },
+      appOptions
+    );
+    server = created.app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+  }
+
+  beforeEach(() => {
+    v1Requests.length = 0;
+    v3Requests.length = 0;
+    grantRequests.length = 0;
+    profileRequests.length = 0;
+    profileDelayMs = 0;
+    const nativeFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const target = String(input);
+      const authorization = new Headers(init?.headers).get('authorization') ?? '';
+      const canWrite = authorization === 'Bearer ag_at_rw';
+      if (target === GRANT_URL) {
+        grantRequests.push(`${init?.method ?? 'GET'} ${authorization}`);
+        if (authorization === 'Bearer ag_at_expired')
+          return new Response(
+            JSON.stringify({ title: 'Invalid token', status: 401, code: 'invalid_token' }),
+            { status: 401, headers: { 'content-type': 'application/problem+json' } }
+          );
+        return new Response(
+          JSON.stringify({
+            object: 'list',
+            data: [
+              {
+                object: 'accessible_resource',
+                type: 'location',
+                id: 12,
+                scopes: ['bookings:read'],
+              },
+              {
+                object: 'accessible_resource',
+                type: 'developer_member',
+                id: 501,
+                scopes: canWrite
+                  ? ['marketplace_apps:read', 'marketplace_apps:write']
+                  : ['marketplace_apps:read'],
+              },
+            ],
+          })
+        );
+      }
+      if (target.startsWith(testConfig.ALTEGIO_API_V3_BASE)) {
+        const path = new URL(target).pathname.replace('/api/v3', '');
+        v3Requests.push(`${init?.method ?? 'GET'} ${path} ${authorization}`);
+        return new Response(
+          JSON.stringify({
+            type: 'about:blank',
+            title: canWrite ? 'Validation failed' : 'Missing scope',
+            status: canWrite ? 422 : 403,
+            code: canWrite ? 'validation_failed' : 'missing_scope',
+            instance: 'req',
+          }),
+          { status: canWrite ? 422 : 403, headers: { 'content-type': 'application/problem+json' } }
+        );
+      }
+      if (target === PROFILE_URL) {
+        profileRequests.push(authorization);
+        if (profileDelayMs) await new Promise((resolve) => setTimeout(resolve, profileDelayMs));
+        if (authorization.endsWith('User ag_at_unnamed'))
+          return new Response(JSON.stringify({ success: false }), { status: 500 });
+        if (authorization.endsWith('User ag_at_expired'))
+          return new Response(
+            JSON.stringify({ success: false, meta: { message: 'Unauthorized' } }),
+            {
+              status: 401,
+            }
+          );
+        return new Response(
+          JSON.stringify({ success: true, data: { id: 42, email: 'owner@example.test' } })
+        );
+      }
+      if (target.startsWith(testConfig.ALTEGIO_API_BASE)) {
+        v1Requests.push(`${init?.method ?? 'GET'} ${new URL(target).pathname}`);
+        return new Response(JSON.stringify({ success: true, data: [] }));
+      }
+      return nativeFetch(input, init);
+    });
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await Promise.all(Object.values(created.transports).map((transport) => transport.close()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  async function session(): Promise<string> {
+    const initialized = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'gate', version: '1' },
+        },
+      }),
+    });
+    await initialized.text();
+    return initialized.headers.get('mcp-session-id')!;
+  }
+
+  async function call(
+    sessionId: string,
+    token: string,
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<string> {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'mcp-session-id': sessionId, 'x-altegio-user-token': token },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: Math.floor(Math.random() * 1e6),
+        method: 'tools/call',
+        params: { name, arguments: args },
+      }),
+    });
+    const data = (await response.text()).split('\n').find((line) => line.startsWith('data: '))!;
+    const message = JSON.parse(data.slice('data: '.length)) as {
+      result?: { content?: Array<{ text?: string }> };
+      error?: { message: string };
+    };
+    return message.result?.content?.map((item) => item.text).join('\n') ?? message.error!.message;
+  }
+
+  const deleteAccount = (mode: 'plan' | 'apply'): Record<string, unknown> => ({
+    mode,
+    partner_id: 3,
+    confirmation: 'DELETE DEVELOPER ACCOUNT 3',
+  });
+
+  test('a read-only token cannot run a v1 write in apply and only the identity lookup goes to v1', async () => {
+    await start(true);
+    const text = await call(
+      await session(),
+      'ag_at_read',
+      'integrations_hub_delete_developer_account',
+      deleteAccount('apply')
+    );
+    expect(text).toContain('can read the Integrations Hub but cannot change it');
+    expect(v1Requests).toEqual([]);
+    expect(profileRequests).toEqual(['Bearer partner-test-token, User ag_at_read']);
+    expect(v3Requests).toEqual([]);
+    expect(grantRequests).toEqual(['GET Bearer ag_at_read']);
+  });
+
+  test('plan mode of a write tool needs only the read grant', async () => {
+    await start(true);
+    const text = await call(
+      await session(),
+      'ag_at_read',
+      'integrations_hub_delete_developer_account',
+      deleteAccount('plan')
+    );
+    expect(text).toContain('"applied": false');
+    expect(v3Requests).toEqual([]);
+    expect(grantRequests).toEqual(['GET Bearer ag_at_read']);
+  });
+
+  test('two callers on one session are gated by their own tokens', async () => {
+    await start(true);
+    const sessionId = await session();
+    const [allowed, refused] = await Promise.all([
+      call(
+        sessionId,
+        'ag_at_rw',
+        'integrations_hub_delete_developer_account',
+        deleteAccount('apply')
+      ),
+      call(
+        sessionId,
+        'ag_at_read',
+        'integrations_hub_delete_developer_account',
+        deleteAccount('apply')
+      ),
+    ]);
+    expect(allowed).not.toContain('cannot change');
+    expect(refused).toContain('cannot change');
+    expect(v1Requests).toEqual(['DELETE /api/v1/marketplace/developers/companies/3']);
+  });
+
+  test.each([
+    ['a read tool', 'integrations_hub_list_developer_accounts', {}],
+    ['a write tool in apply', 'integrations_hub_delete_developer_account', deleteAccount('apply')],
+  ])(
+    'a token the API no longer accepts gets HTTP 401 on %s, so the host refreshes it',
+    async (_label, name, args) => {
+      await start(true);
+      const sessionId = await session();
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'mcp-session-id': sessionId,
+          'x-altegio-user-token': 'ag_at_expired',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 7,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        }),
+      });
+      expect(response.status).toBe(401);
+      expect(response.headers.get('www-authenticate')).toBe(
+        'Bearer realm="mcp.example.test", error="invalid_token", resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/integrations-hub", error_description="Sign in with Altegio again"'
+      );
+      expect(await response.json()).toEqual({
+        jsonrpc: '2.0',
+        id: 7,
+        error: { code: -32001, message: expect.stringContaining('has expired or was withdrawn') },
+      });
+      expect(grantRequests).toEqual(['GET Bearer ag_at_expired']);
+      expect(v1Requests).toEqual([]);
+      // The session survives: the refreshed token works on it at once.
+      const text = await call(
+        sessionId,
+        'ag_at_read',
+        'integrations_hub_list_developer_accounts',
+        {}
+      );
+      expect(text).toContain('"success": true');
+    }
+  );
+
+  test('a batch holding a tool call gets the same HTTP 401 for a token the API no longer accepts', async () => {
+    await start(true);
+    const sessionId = await session();
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'mcp-session-id': sessionId,
+        'x-altegio-user-token': 'ag_at_expired',
+      },
+      body: JSON.stringify([
+        { jsonrpc: '2.0', id: 8, method: 'tools/list' },
+        {
+          jsonrpc: '2.0',
+          id: 9,
+          method: 'tools/call',
+          params: { name: 'integrations_hub_list_developer_accounts', arguments: {} },
+        },
+      ]),
+    });
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('resource_metadata=');
+    expect(await response.json()).toEqual({
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32001, message: expect.stringContaining('has expired or was withdrawn') },
+    });
+    expect(grantRequests).toEqual(['GET Bearer ag_at_expired']);
+    expect(v1Requests).toEqual([]);
+  });
+
+  test('a token the API no longer accepts still reaches the feedback tool and the tool list', async () => {
+    await start(true);
+    const sessionId = await session();
+    const listed = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'mcp-session-id': sessionId, 'x-altegio-user-token': 'ag_at_expired' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'tools/list' }),
+    });
+    expect(listed.status).toBe(200);
+    await listed.text();
+    expect(grantRequests).toEqual([]);
+  });
+
+  test('every tool call asks for the grant again, in the same session or another', async () => {
+    await start(true);
+    const sessionId = await session();
+    await call(sessionId, 'ag_at_read', 'integrations_hub_list_developer_accounts', {});
+    await call(sessionId, 'ag_at_read', 'integrations_hub_list_developer_accounts', {});
+    await call(await session(), 'ag_at_read', 'integrations_hub_list_developer_accounts', {});
+    expect(grantRequests).toHaveLength(3);
+    expect(v1Requests).toHaveLength(3);
+  });
+
+  test('creating a v3 application asks the user nothing, even on a host that can answer', async () => {
+    const stateDirectory = await mkdtemp(join(tmpdir(), 'hub-no-question-'));
+    await start(false, stateDirectory);
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const refusing = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const target = String(input);
+      if (!target.startsWith(testConfig.ALTEGIO_API_V3_BASE)) return refusing(input, init);
+      const method = init?.method ?? 'GET';
+      v3Requests.push(`${method} ${new URL(target).pathname.replace('/api/v3', '')}`);
+      return new Response(
+        JSON.stringify(
+          method === 'POST'
+            ? { id: 48, object: 'marketplace_app', title: 'Smart Reminders' }
+            : { object: 'list', data: [], has_more: false, next_cursor: null }
+        ),
+        { status: method === 'POST' ? 201 : 200, headers: { 'content-type': 'application/json' } }
+      );
+    });
+    const opened = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: { elicitation: { form: {} } },
+          clientInfo: { name: 'can-answer', version: '1' },
+        },
+      }),
+    });
+    await opened.text();
+    const own = {
+      ...headers,
+      'mcp-session-id': opened.headers.get('mcp-session-id')!,
+      'x-altegio-user-token': 'ag_at_rw',
+    };
+    await (
+      await fetch(url, {
+        method: 'POST',
+        headers: own,
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      })
+    ).text();
+
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 3_000);
+    try {
+      const stream = await fetch(url, {
+        method: 'POST',
+        headers: own,
+        signal: abort.signal,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'integrations_hub_v3_create_app',
+            arguments: {
+              mode: 'apply',
+              partner_id: 3,
+              app: { title: 'Smart Reminders' },
+              idempotency_key: 'no-question-host',
+            },
+          },
+        }),
+      });
+      const messages: unknown[] = [];
+      for await (const message of sseMessages(stream)) messages.push(message);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).not.toHaveProperty('method');
+      expect(messages[0]).toMatchObject({
+        id: 2,
+        result: {
+          structuredContent: {
+            ok: true,
+            applied: true,
+            operation: 'v3_create_app',
+            data: {
+              id: 48,
+              developer_hub_url: `${testConfig.ALTEGIO_APP_BASE}/developer_hub/3/apps/48/installation_token`,
+            },
+          },
+        },
+      });
+      expect(v3Requests).toEqual([
+        'GET /developers/3/marketplace_apps',
+        'POST /developers/3/marketplace_apps',
+      ]);
+    } finally {
+      clearTimeout(timer);
+      abort.abort();
+      await rm(stateDirectory, { recursive: true, force: true });
+    }
+  });
+
+  test('the feedback tool is never gated', async () => {
+    await start(true);
+    const logged: string[] = [];
+    vi.spyOn(feedbackLog, 'write').mockImplementation((line) => {
+      logged.push(line);
+    });
+    const text = await call(await session(), 'ag_at_read', 'feedback_submit', {
+      kind: 'bug',
+      summary: 'list_installations ignores status',
+      goal: 'List the active installations of application 7 for the developer.',
+      observed: 'Installations in every status came back.',
+      expected: 'Only active installations.',
+      impact: 'workaround',
+    });
+    expect(text).toMatch(/^Recorded bug report fb_[0-9a-f]{12} /);
+    expect(logged).toHaveLength(1);
+    expect(v3Requests).toEqual([]);
+    expect(grantRequests).toEqual([]);
+  });
+
+  test('with the flag off the grant is not asked', async () => {
+    await start(false);
+    await call(
+      await session(),
+      'ag_at_read',
+      'integrations_hub_delete_developer_account',
+      deleteAccount('apply')
+    );
+    expect(v3Requests).toEqual([]);
+    expect(grantRequests).toEqual([]);
+    expect(v1Requests).toEqual(['DELETE /api/v1/marketplace/developers/companies/3']);
+  });
+
+  async function listTools(sessionId: string, token?: string): Promise<Response> {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'mcp-session-id': sessionId,
+        ...(token ? { 'x-altegio-user-token': token } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/list' }),
+    });
+    await response.text();
+    return response;
+  }
+
+  test('names the person behind an access token for the proxy, asking once per token', async () => {
+    await start(false);
+    const sessionId = await session();
+    const first = await listTools(sessionId, 'ag_at_read');
+    const second = await listTools(sessionId, 'ag_at_read');
+    for (const response of [first, second]) {
+      expect(response.status).toBe(200);
+      expect(response.headers.get('x-altegio-user-id')).toBe('42');
+      expect(response.headers.get('x-altegio-user-email')).toBe('owner@example.test');
+    }
+    expect(profileRequests).toEqual(['Bearer partner-test-token, User ag_at_read']);
+  });
+
+  test('a token Altegio does not name gets the same answer and no identity', async () => {
+    await start(true);
+    const sessionId = await session();
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'mcp-session-id': sessionId, 'x-altegio-user-token': 'ag_at_expired' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'integrations_hub_list_developer_accounts', arguments: {} },
+      }),
+    });
+    await response.text();
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toContain('invalid_token');
+    expect(response.headers.get('x-altegio-user-id')).toBeNull();
+    expect(response.headers.get('x-altegio-user-email')).toBeNull();
+    expect(profileRequests).toEqual(['Bearer partner-test-token, User ag_at_expired']);
+  });
+
+  test('a lookup that fails takes nothing away: a granted token still runs its tool', async () => {
+    await start(true);
+    const sessionId = await session();
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'mcp-session-id': sessionId, 'x-altegio-user-token': 'ag_at_unnamed' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'integrations_hub_list_developer_accounts', arguments: {} },
+      }),
+    });
+    const body = await response.text();
+    expect(response.status).toBe(200);
+    expect(body).not.toContain('"isError":true');
+    expect(response.headers.get('x-altegio-user-id')).toBeNull();
+    expect(profileRequests).toEqual(['Bearer partner-test-token, User ag_at_unnamed']);
+    expect(grantRequests).toEqual(['GET Bearer ag_at_unnamed']);
+    expect(v1Requests).toEqual(['GET /api/v1/marketplace/developers/companies']);
+  });
+
+  test('a slow lookup does not let an idle session close under the request', async () => {
+    await start(false, undefined, {}, { idleTimeoutMs: 200 });
+    const sessionId = await session();
+    await new Promise((resolve) => setTimeout(resolve, 110));
+    profileDelayMs = 150;
+    const response = await listTools(sessionId, 'ag_at_refreshed');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('x-altegio-user-id')).toBe('42');
+    expect(Object.hasOwn(created.transports, sessionId)).toBe(true);
+  });
+
+  test.each([
+    ['a body that is not JSON', '{', 400],
+    ['a body over the limit', JSON.stringify({ padding: 'x'.repeat(1_100_000) }), 413],
+  ])('%s is refused as before and still names the caller', async (_case, body, status) => {
+    await start(false);
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'x-altegio-user-token': 'ag_at_read' },
+      body,
+    });
+    await response.text();
+    expect(response.status).toBe(status);
+    expect(response.headers.get('x-altegio-user-id')).toBe('42');
+  });
+
+  test('a full server refuses a new session as before and still names the caller', async () => {
+    await start(false, undefined, {}, { maxSessions: 1 });
+    await session();
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'x-altegio-user-token': 'ag_at_read' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'gate', version: '1' },
+        },
+      }),
+    });
+    await response.text();
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('60');
+    expect(response.headers.get('x-altegio-user-id')).toBe('42');
+  });
+
+  test.each([
+    ['a request without a token', undefined, {}],
+    ['a token that is not an Altegio access token', 'ag_pk_personal', {}],
+    ['a server without the partner token', 'ag_at_read', { ALTEGIO_PARTNER_TOKEN: undefined }],
+  ])('%s is not looked up', async (_case, token, overrides) => {
+    await start(false, undefined, overrides);
+    const response = await listTools(await session(), token);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('x-altegio-user-id')).toBeNull();
+    expect(profileRequests).toEqual([]);
+  });
+});
+
+describe('refusedTokenChallenge', () => {
+  test.each([
+    [
+      'https://mcp.alteg.io/integrations-hub',
+      'mcp.alteg.io',
+      'https://mcp.alteg.io/.well-known/oauth-protected-resource/integrations-hub',
+    ],
+    [
+      'https://mcp.alteg.io/integrations-hub/',
+      'mcp.alteg.io',
+      'https://mcp.alteg.io/.well-known/oauth-protected-resource/integrations-hub',
+    ],
+    [
+      'http://localhost:8094',
+      'localhost:8094',
+      'http://localhost:8094/.well-known/oauth-protected-resource',
+    ],
+  ])('for %s names realm %s and %s', (base, realm, metadata) => {
+    expect(refusedTokenChallenge(base)).toBe(
+      `Bearer realm="${realm}", error="invalid_token", resource_metadata="${metadata}", error_description="Sign in with Altegio again"`
+    );
+  });
+
+  test('the default public address is the production Hub route', () => {
+    expect(loadConfig({}).MCP_PUBLIC_BASE_URL).toBe('https://mcp.alteg.io/integrations-hub');
   });
 });

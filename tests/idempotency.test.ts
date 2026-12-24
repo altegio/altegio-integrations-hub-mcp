@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { IdempotencyStore } from '../src/idempotency.js';
+import { MarketplaceError } from '../src/errors.js';
+import { IdempotencyStore, PendingIdempotencyError } from '../src/idempotency.js';
 
 let directory: string;
 beforeEach(async () => {
@@ -59,4 +60,17 @@ test('reads legacy completed records and fails closed on corrupt state', async (
   expect(await store.get(key, 'fingerprint')).toEqual({ id: 123 });
   await writeFile(filename(), '{"fingerprint":"fingerprint"}');
   await expect(store.get(key, 'fingerprint')).rejects.toThrow(/reconcil/i);
+});
+
+test('a pending reservation is a distinct 409 that callers can reconcile', async () => {
+  const store = new IdempotencyStore(directory);
+  await store.reserve(key, 'fingerprint');
+  const pending = await store.get(key, 'fingerprint').catch((error: unknown) => error);
+  expect(pending).toBeInstanceOf(PendingIdempotencyError);
+  expect(pending).toBeInstanceOf(MarketplaceError);
+  expect(pending).toMatchObject({ status: 409 });
+  const reserved = await store.reserve(key, 'fingerprint').catch((error: unknown) => error);
+  expect(reserved).toBeInstanceOf(PendingIdempotencyError);
+  const reused = await store.get(key, 'other').catch((error: unknown) => error);
+  expect(reused).not.toBeInstanceOf(PendingIdempotencyError);
 });
