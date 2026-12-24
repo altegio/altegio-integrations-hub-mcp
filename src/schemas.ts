@@ -122,8 +122,6 @@ const baseApplication = {
     .describe('Application monetization model'),
 };
 
-export const createApplicationPayload = z.object(baseApplication).strict();
-
 export const updateApplicationPayload = z
   .object({
     ...baseApplication,

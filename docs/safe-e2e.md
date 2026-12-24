@@ -1,10 +1,12 @@
-# Safe Integrations Hub draft application lifecycle
+# Safe Integrations Hub lifecycle of an existing draft v1 application
+
+This lifecycle needs a developer account that already owns a draft v1 application. This server does not create v1 applications: if the account has no draft, stop and tell the user; do not create a developer account for this lifecycle. New applications are v3 (`integrations_hub_v3_create_app`); a v3 application is installed by a business in Altegio and served by the application with its own token, outside this lifecycle.
 
 Use a dedicated test location whose owner has agreed to the installation. Keep the application `is_nonpublic=true` until moderation. Run each mutation with `mode=plan`, inspect its path/payload, then repeat with `mode=apply`.
 
-1. Call `integrations_hub_list_developer_accounts`. Create an account only if none is suitable.
+1. Call `integrations_hub_list_developer_accounts` and `integrations_hub_list_applications`. Use the account that owns the draft v1 application; with no such draft, stop here.
 2. Call `integrations_hub_get_catalog_metadata` and `integrations_hub_list_available_rights`. Select the smallest permission set needed by the application.
-3. Call `integrations_hub_create_application` with a stable alphanumeric slug, `is_nonpublic=true`, HTTPS callback/registration URLs, explicit countries, and minimal rights. Repeating the same slug is idempotent and returns the existing draft.
+3. Read the draft with `integrations_hub_get_application` and keep its complete current card: every later update is a full replacement.
 4. Call `integrations_hub_update_application` with the full card: long description, feature list, screenshots/video, FAQ, iframe/multi-location/privacy flags, callbacks, channels, and monetization. New icons and image promo materials may be supplied as `data:image/...;base64` data URLs and are uploaded by Biz.ERP. Omit `icon` to retain it; preserve every existing promo material because this is a full replacement. Video content is a reference/URL, not uploaded bytes. Review the replacement payload, then apply with `UPDATE APPLICATION <application_id>`.
 5. If entity frames are needed, call `integrations_hub_replace_entity_frames` in plan mode. This is a full replacement: omitted slugs are deleted and an empty list deletes every declaration. Saving does not update existing installations; the values are copied only on the next installation. Keep every redirect on the declared URL origin or strict `postMessage` origin checks will break the iframe. Use `registration_redirect_url + is_iframe=true` for the separate Settings iframe.
 6. Call `integrations_hub_grant_location_access` in plan mode as the test-location owner. Apply with `GRANT APPLICATION <application_id> ACCESS TO LOCATION <location_id>`. A normal public app becomes `pending`; an eligible private/draft app may fast-install to `active`.

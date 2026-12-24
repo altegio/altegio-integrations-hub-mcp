@@ -4,6 +4,8 @@ export interface RequestContext {
   userToken?: string;
   identity?: string;
   signal?: AbortSignal;
+  /** The Integrations Hub scopes the HTTP layer already fetched for this request. */
+  hubGrant?: Promise<Set<string>>;
 }
 
 type HeaderBag = Record<string, string | string[] | undefined>;
