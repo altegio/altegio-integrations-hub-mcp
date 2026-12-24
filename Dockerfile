@@ -6,7 +6,7 @@ COPY src ./src
 RUN npm run build
 
 FROM node:26.13.0-alpine@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94
-RUN apk add --no-cache dumb-init && addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001
+RUN apk upgrade --no-cache && apk add --no-cache dumb-init && addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.source="https://github.com/altegio/altegio-integrations-hub-mcp" \
       org.opencontainers.image.licenses="MIT" \

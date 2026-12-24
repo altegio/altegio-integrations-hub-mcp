@@ -1,9 +1,10 @@
 # Altegio Integrations Hub MCP
 
-MCP server for creating, configuring, deploying, operating, and analyzing of developer-owned Altegio Integrations Hub applications. It wraps two deliberately separated surfaces:
+MCP server for creating, configuring, deploying, operating, and analyzing of developer-owned Altegio Integrations Hub applications. It wraps three deliberately separated surfaces:
 
-- documented public/partner APIs;
-- the authenticated Developer Cabinet API used by Biz.ERP itself.
+- documented public/partner APIs (v1 applications);
+- the authenticated Developer Cabinet API used by Biz.ERP itself (v1 applications);
+- the Integrations Hub API v3 (`/api/v3`, marked `preview`) for v3 applications.
 
 Marketplace administration is intentionally excluded. Moderation decisions, publication, ranking, commissions, application removal by moderators, and special-offer management belong in a separate moderator-only skill or service.
 
@@ -15,8 +16,10 @@ naming this address, and a client still on it signs in again here.
 ## Connect in minutes
 
 Use the [one-click connection guide](https://mcp.alteg.io/connect/integrations-hub)
-for Claude, Cursor, VS Code, Codex, Gemini CLI, or ChatGPT. Sign in with the
-Altegio account that owns your developer applications. The hosted route does
+for Claude, Cursor, VS Code, Codex, Gemini CLI, or ChatGPT. Sign in through
+Altegio OAuth with the account that owns your developer applications, and
+approve Integrations Hub access on the consent screen: read access is enough
+for read tools and `plan`, writes need read and write. The hosted route does
 not require you to run this repository or paste a Partner Token into the client.
 
 For Claude Code:
@@ -39,7 +42,7 @@ if you prefer direct REST calls.
 The [generated tool inventory](docs/tools.md) and [JSON schemas](docs/tools.json) describe the current owner-facing tools:
 
 - Developer accounts: `integrations_hub_list_developer_accounts`, `integrations_hub_create_developer_account`, `integrations_hub_update_developer_account`, `integrations_hub_delete_developer_account`.
-- Applications/card: `integrations_hub_list_applications`, `integrations_hub_get_application`, `integrations_hub_get_catalog_metadata`, `integrations_hub_list_available_rights`, `integrations_hub_create_application`, `integrations_hub_update_application`.
+- Applications/card: `integrations_hub_list_applications`, `integrations_hub_get_application`, `integrations_hub_get_catalog_metadata`, `integrations_hub_list_available_rights`, `integrations_hub_update_application`. They read and change existing v1 applications; this server does not create one.
 - Moderation: `integrations_hub_save_moderation_instructions`, `integrations_hub_submit_for_moderation`.
 - Frames/chat: `integrations_hub_list_entity_frames`, `integrations_hub_replace_entity_frames`, `integrations_hub_notify_chat_message`, `integrations_hub_install_sidebar_frame`, `integrations_hub_toggle_sidebar_highlight`.
 - Installation: `integrations_hub_grant_location_access`, `integrations_hub_activate_installation`, `integrations_hub_get_installation_status`, `integrations_hub_list_installations`, `integrations_hub_uninstall`.
@@ -47,8 +50,13 @@ The [generated tool inventory](docs/tools.md) and [JSON schemas](docs/tools.json
 - Analytics: `integrations_hub_get_statistics`, `integrations_hub_get_conversion_statistics`, `integrations_hub_list_reviews`.
 - Lifecycle: `integrations_hub_validate_lifecycle_callback`.
 - Webhooks: `integrations_hub_get_location_webhooks`, `integrations_hub_change_location_webhooks` (location-wide entity hooks). Read and update the separate application lifecycle `callback_url` through the application tools.
+- v3 applications (API v3): `integrations_hub_v3_list_apps`, `integrations_hub_v3_get_app`, `integrations_hub_v3_create_app`, `integrations_hub_v3_update_app`, `integrations_hub_v3_get_scope_catalog`, `integrations_hub_v3_replace_app_scopes`, `integrations_hub_v3_get_app_redirect_uris`, `integrations_hub_v3_replace_app_redirect_uris`, `integrations_hub_v3_get_publication`, `integrations_hub_v3_create_publication`, `integrations_hub_v3_update_publication`, `integrations_hub_v3_submit_publication`. They cover the application, its scopes, the redirect URIs of its OAuth client, the publication card and the submission for moderation. Card translations, logo upload and the OAuth client and webhook secrets stay in the Developer Hub, so a new v3 application cannot reach moderation through this server alone: a refused submission returns `readiness.sections` with what is missing. Installations, payments, refunds and hooks of a v3 application are called by the application itself with its own token, not through this server. `partner_id` is the developer account id, the same as in the v1 tools.
+
+Creating an application: `integrations_hub_v3_create_app` is the only create tool, so every application created through this server is a v3 one (OAuth and scopes, API v3). The server does not ask which version to create. A v1 application (the previous model with a partner token and system-user rights) is no longer created here; the v1 tools keep working with the existing ones.
 
 It also serves `feedback_submit`, on the same contract as Altegio Pro MCP: an agent reports a bug or a missing capability, and the server writes one masked `agent_feedback` line to its own log (no other sink; nothing in Altegio changes). A failed call with an Altegio 5xx or an unexpected error ends with one sentence pointing at it; validation, auth, other 4xx, timeouts and network failures do not. Reports are limited to 5 per 10 minutes per user (else per session); a refusal carries `error_class: "rate_limited"`. Operators can inspect these masked feedback events in their deployment’s server logs.
+
+Every tool call that ends with an error also writes one `tool_error` line to the same log: the tool, `plan` or `apply`, the status, the error text and the details the caller was answered with (secrets redacted, contact details masked, both bounded), the request id of the proxy in front of the server and a hash of the caller's token. It never carries the call's arguments or a token.
 
 MCP resources:
 
@@ -62,7 +70,9 @@ Prompt: `integrations_hub_safe_draft_rollout`.
 
 ## Safety model
 
-Every mutation requires `mode: plan | apply`. Plan mode sends no write request. Destructive and production-sensitive operations require an exact confirmation phrase. Payments and refunds use durable reservations before writing; ambiguous outcomes require reconciliation before retrying (see [RELEASING.md](RELEASING.md)). Payment records have a durable local idempotency store; application creation uses slug as a natural idempotency key; activation status-checks before callback.
+Every mutation requires `mode: plan | apply`. Plan mode sends no write request. Destructive and production-sensitive operations require an exact confirmation phrase. Payments and refunds use durable reservations before writing; ambiguous outcomes require reconciliation before retrying (see [RELEASING.md](RELEASING.md)). Payment records have a durable local idempotency store; activation status-checks before callback. The v3 API has no natural key for creation, so `integrations_hub_v3_create_app` needs an `idempotency_key` and reserves it durably before the request; after an unknown outcome it lists the possible matches instead of retrying. Replacing v3 scopes, submitting a v3 publication and changing a v3 application's setup or webhook address show their consequences in `plan` and need a confirmation phrase.
+
+In HTTP mode with `INTEGRATIONS_HUB_REQUIRE_HUB_GRANT` on, every tool call except `feedback_submit` first asks the API what the caller's token can reach (`GET /oauth/accessible-resources`) and requires the Integrations Hub grant in the answer: `marketplace_apps:read` for read tools and `plan`, `marketplace_apps:write` for any `apply`. An expired or revoked token gets HTTP `401`, so the host refreshes it. The answer is not cached, so each tool call makes this one extra request, and no tool runs when the grant cannot be confirmed. See [docs/tool-boundaries.md](docs/tool-boundaries.md#integrations-hub-grant-check).
 
 Partner operations are not authorized merely because a caller reached the public MCP endpoint. The server first checks that the caller's Altegio user can see the requested application in the stated developer account, then uses that account's `partner_system.token`. Transport authentication headers are never accepted as tool arguments. The optional `account.partner_token` on account creation only binds an existing partner system; `payload.partner_token` is accepted only by the callback-validation helper. Both are treated as secrets. Tokens, API keys, passwords, authorization headers, and secret keys are recursively redacted from tool results; secret-bearing settings are forwarded without logging.
 
@@ -72,12 +82,19 @@ Partner operations are not authorized merely because a caller reached the public
 ALTEGIO_PARTNER_TOKEN=bootstrap-partner-token
 ALTEGIO_USER_TOKEN=optional-for-local-stdio
 ALTEGIO_API_BASE=https://api.alteg.io/api/v1
+ALTEGIO_API_V3_BASE=https://api.alteg.io/api/v3
 ALTEGIO_APP_BASE=https://app.alteg.io
+MCP_PUBLIC_BASE_URL=https://mcp.alteg.io/integrations-hub
 PORT=8094
 INTEGRATIONS_HUB_MCP_STATE_DIR=.integrations-hub-mcp
+INTEGRATIONS_HUB_REQUIRE_HUB_GRANT=
 ```
 
-The public platform route authenticates through Altegio OAuth/raw token and forwards the current user token as `X-Altegio-User-Token`. `ALTEGIO_USER_TOKEN` is only for a private local stdio process.
+`ALTEGIO_PARTNER_TOKEN` is needed by the v1 tools only; the v3 tools send the user token alone. `INTEGRATIONS_HUB_REQUIRE_HUB_GRANT=1` (or `true`) turns on the Integrations Hub grant check in HTTP mode; it is off by default.
+
+The public platform route authenticates through Altegio OAuth (authorization server `https://api.alteg.io`) and forwards the current user token as `X-Altegio-User-Token`. `ALTEGIO_USER_TOKEN` is only for a private local stdio process.
+
+The proxy cannot read an Altegio access token (`ag_at_…`), so in HTTP mode the server tells it who the caller is: with `ALTEGIO_PARTNER_TOKEN` set, the first request of each such token asks `GET /api/v1/user/data` once (kept for an hour, a failure for a minute, at most 2 seconds) and every response carries `X-Altegio-User-Id` and, when Altegio names one, `X-Altegio-User-Email`. The proxy logs the id as the request's subject for the usage reports and strips both headers before the response leaves. A failed lookup only leaves the headers out.
 
 ## Media assets
 
@@ -96,12 +113,14 @@ Use Node.js 26.13.0 and npm 12.2.2. Node.js 24.22.2 is also supported. The packa
 ```bash
 npx --yes npm@12.2.2 ci --ignore-scripts
 cp .env.example .env
-# Set ALTEGIO_PARTNER_TOKEN in .env.
+# Set ALTEGIO_PARTNER_TOKEN in .env (v1 tools only).
 npm run build
 npm run start:http
 ```
 
-Health: `GET http://localhost:8094/health`. MCP Streamable HTTP: `/mcp`. For local stdio, set `ALTEGIO_USER_TOKEN` and run `node dist/index.js`. HTTP requires the authenticated caller token on each request and never uses the stdio token. Keep the HTTP backend behind your trusted authentication proxy; see [SECURITY.md](SECURITY.md).
+Health: `GET http://localhost:8094/health`. MCP Streamable HTTP: `/mcp`. For local stdio, set `ALTEGIO_USER_TOKEN` and run `node dist/index.js`. HTTP requires the authenticated caller token on each request and never uses the stdio token.
+
+Stdio with a personal API key: set `ALTEGIO_USER_TOKEN` to a personal API key that has Integrations Hub access and leave `ALTEGIO_PARTNER_TOKEN` empty. Only the v3 tools work this way, because API v1 does not accept API keys. Take the developer account id and the category and country ids for the publication card from the Developer Hub. Keep the HTTP backend behind your trusted authentication proxy; see [SECURITY.md](SECURITY.md).
 
 Local HTTP binds to `127.0.0.1`; `MCP_HTTP_HOST` controls the bind address. `MCP_HTTP_ALLOWED_HOSTS` accepts comma-separated hostnames (default `localhost,mcp.alteg.io`); IP literals are accepted for private backend routing. `MCP_HTTP_ALLOWED_ORIGINS` is an exact comma-separated origin allowlist (default `https://mcp.alteg.io,https://claude.ai,https://chatgpt.com`). Requests without Origin are allowed; unlisted origins and hostnames are rejected before session creation. These checks do not authenticate a proxy.
 
@@ -135,6 +154,7 @@ Live mutation tests are intentionally not part of CI because they would create M
 - New Marketplace installations copy the application's schedule webhook flag; existing installations retain their stored flags until updated. Schedule changes emit update events with empty data.
 - The location hooks POST replaces every URL and all event flags. The updated GET exposes actual per-URL settings, while legacy top-level flags still describe the first URL. Use the webhook resource and review the full plan before changing it; there is no owner delivery-log/replay/test API.
 - Lifecycle callback URLs must target the application's backend, not this OAuth-protected MCP endpoint.
+- Every Integrations Hub operation of API v3 is marked `preview`: its contract can change and the v3 tools will follow it. A v3 publication rejects the `sms` and `bots` categories, and its country list cannot change after submission.
 
 Read [docs/marketplace-internals.md](docs/marketplace-internals.md) before adding or changing operations. For applications that deliver code into the booking widget — analytics counters, tag managers, booking-form injections, and the dormant `type='plugin'` application class — read [docs/widget-analytics-and-plugins.md](docs/widget-analytics-and-plugins.md). For surfaces rendered inside the ERP — the Settings tab, the journal sidebar panel, entity tabs, signing a person in without OAuth, and editing a live application card — read [docs/embedded-surfaces.md](docs/embedded-surfaces.md).
 
