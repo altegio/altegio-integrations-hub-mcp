@@ -66,6 +66,7 @@ describe('maskFeedbackText', () => {
     ['Authorization: Bearer abcdef0123456789abcd', 'Authorization: Bearer [secret]'],
     ['Authorization: User abcdef0123456789abcd', 'Authorization: User [secret]'],
     ['sent user_token=deadbeefcafe1234', 'sent user_token=[secret]'],
+    ['"upload_token": "ag_upl_3f9a0c"', '"upload_token": "[secret]"'],
     ['"password": "hunter2"', '"password": "[secret]"'],
   ])('masks %j', (input, expected) => {
     expect(maskFeedbackText(input, 500)).toEqual({ text: expected, masked: 1 });

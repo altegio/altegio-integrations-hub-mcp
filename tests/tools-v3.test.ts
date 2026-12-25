@@ -48,6 +48,18 @@ describe('v3 read tools', () => {
       '/developers/3/marketplace_apps/48/publication',
       undefined,
     ],
+    [
+      'integrations_hub_v3_get_app_frames',
+      { partner_id: 3, marketplace_app_id: 48 },
+      '/developers/3/marketplace_apps/48/frames',
+      undefined,
+    ],
+    [
+      'integrations_hub_v3_list_publication_locales',
+      { partner_id: 3, marketplace_app_id: 48 },
+      '/developers/3/marketplace_apps/48/publication_locales',
+      undefined,
+    ],
   ])('%s sends GET to the v3 path', async (name, input, path, query) => {
     const client = new FakeClient();
     const target = v3Tool(client, name);
@@ -156,6 +168,7 @@ describe('v3 read tools', () => {
     expect(error.message).toMatch(/no Integrations Hub access/);
     expect(error.message).toMatch(/not yours/);
     expect(error.message).toMatch(/publication card/);
+    expect(error.message).toMatch(/a v1 one/);
   });
 });
 
@@ -275,6 +288,20 @@ describe('v3 write tools', () => {
       { price: null, trial_days: 14 },
     ],
     [
+      'integrations_hub_v3_update_publication_locale',
+      {
+        mode: 'apply',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        locale_id: 35,
+        patch: { is_enabled: true, title: 'Lembretes', full_description: null },
+      },
+      'PATCH',
+      '/developers/3/marketplace_apps/48/publication_locales/35',
+      'application/merge-patch+json',
+      { is_enabled: true, title: 'Lembretes', full_description: null },
+    ],
+    [
       'integrations_hub_v3_submit_publication',
       {
         mode: 'apply',
@@ -317,6 +344,16 @@ describe('v3 write tools', () => {
     [
       'integrations_hub_v3_update_publication',
       { mode: 'plan', partner_id: 3, marketplace_app_id: 48, patch: { trial_days: 0 } },
+    ],
+    [
+      'integrations_hub_v3_update_publication_locale',
+      {
+        mode: 'plan',
+        partner_id: 3,
+        marketplace_app_id: 48,
+        locale_id: 35,
+        patch: { is_enabled: false },
+      },
     ],
     [
       'integrations_hub_v3_submit_publication',
@@ -455,7 +492,10 @@ describe('v3 write tools', () => {
       confirmation: 'SUBMIT V3 APP 48 FOR MODERATION',
     });
     expect(result).toMatchObject({ ok: false, submitted: false, readiness: sections });
-    expect(JSON.stringify(result)).toMatch(/Developer Hub/);
+    const { message } = result as { message: string };
+    expect(message).toContain('integrations_hub_v3_update_publication_locale');
+    expect(message).toContain('integrations_hub_update_developer_account');
+    expect(message).toContain('the Developer Hub when you use a personal API key');
   });
 
   test('submit passes other failures through', async () => {
@@ -601,7 +641,9 @@ describe('v3 write tools', () => {
     'integrations_hub_v3_update_app',
     'integrations_hub_v3_replace_app_scopes',
     'integrations_hub_v3_replace_app_redirect_uris',
+    'integrations_hub_v3_replace_app_frames',
     'integrations_hub_v3_update_publication',
+    'integrations_hub_v3_update_publication_locale',
     'integrations_hub_v3_submit_publication',
   ])('%s is marked destructive: it changes a live application or cannot be undone', (name) => {
     expect(named(new FakeClient(), name).destructive).toBe(true);
@@ -779,5 +821,274 @@ describe('v3 write tools', () => {
         publication,
       })
     ).rejects.toThrow();
+  });
+});
+
+describe('v3 app frames', () => {
+  const name = 'integrations_hub_v3_replace_app_frames';
+  const path = '/developers/3/marketplace_apps/48/frames';
+  const target = { partner_id: 3, marketplace_app_id: 48 };
+  const url = 'https://app.example.test/client';
+  const client48 = { place: 'client', is_enabled: true, title: 'Documents', url };
+  const saved = (place: string): Record<string, unknown> => ({
+    object: 'marketplace_app_frame',
+    place,
+    is_enabled: true,
+    title: 'Documents',
+    url,
+    show_in_appointment: null,
+    menu_section: null,
+  });
+
+  test('plan names the places that would be deleted or turned off and writes nothing', async () => {
+    const client = new FakeClient();
+    const current = ['appointment', 'client', 'service', 'employee'].map((place) => saved(place));
+    client.v3Responses.set(`GET ${path}`, { status: 200, body: { object: 'list', data: current } });
+    const result = await v3Tool(client, name).handler({
+      mode: 'plan',
+      ...target,
+      frames: [
+        client48,
+        { place: 'service', is_enabled: false, title: 'Documents', url },
+        { place: 'employee', is_enabled: false, title: ' ', url: '' },
+      ],
+    });
+    expect(result).toMatchObject({
+      applied: false,
+      current_frames: current,
+      deleted: ['appointment', 'employee'],
+      turned_off: ['service'],
+    });
+    expect(JSON.stringify(result)).toContain('REPLACE FRAMES FOR V3 APP 48');
+    expect(client.v3Calls.map(({ options }) => options.method ?? 'GET')).toEqual(['GET']);
+  });
+
+  test('plan names the fields an omission resets', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set(`GET ${path}`, {
+      status: 200,
+      body: {
+        object: 'list',
+        data: [
+          { ...saved('client'), show_in_appointment: true },
+          { ...saved('admin_page'), is_enabled: false, menu_section: 'clients' },
+          saved('service'),
+        ],
+      },
+    });
+    const result = await v3Tool(client, name).handler({
+      mode: 'plan',
+      ...target,
+      frames: [
+        client48,
+        { place: 'admin_page', is_enabled: false, url },
+        { ...client48, place: 'service', title: ' Documents ' },
+      ],
+    });
+    expect(result).toMatchObject({ deleted: [], turned_off: [] });
+    expect((result as { changed: unknown }).changed).toEqual({
+      client: { show_in_appointment: { current: true, proposed: false } },
+      admin_page: {
+        title: { current: 'Documents', proposed: null },
+        menu_section: { current: 'clients', proposed: null },
+      },
+    });
+  });
+
+  test.each([
+    ['a page', '<html></html>'],
+    ['no list', {}],
+    ['an empty list value', { data: null }],
+    ['a broken item', { data: [null] }],
+  ])('plan fails on %s instead of reporting no losses', async (_case, body) => {
+    const client = new FakeClient();
+    client.v3Responses.set(`GET ${path}`, { status: 200, body });
+    await expect(
+      v3Tool(client, name).handler({ mode: 'plan', ...target, frames: [] })
+    ).rejects.toMatchObject({ status: 502 });
+  });
+
+  test('apply needs the phrase, then puts the whole set', async () => {
+    const client = new FakeClient();
+    const input = { mode: 'apply', ...target, frames: [client48] };
+    await expect(v3Tool(client, name).handler(input)).rejects.toThrow(/REPLACE FRAMES/);
+    expect(client.v3Calls).toHaveLength(0);
+    const result = await v3Tool(client, name).handler({
+      ...input,
+      confirmation: 'REPLACE FRAMES FOR V3 APP 48',
+    });
+    expect(result).toMatchObject({ ok: true, applied: true });
+    expect(client.v3Calls).toEqual([
+      { path, options: { method: 'PUT', body: { frames: [client48] } } },
+    ]);
+  });
+
+  test('field errors of the API reach the caller with their pointers', async () => {
+    const client = new FakeClient();
+    const errors = [{ code: 'missing_field', source: 'body', pointer: '/frames/0/title' }];
+    client.v3Responses.set(
+      `PUT ${path}`,
+      new MarketplaceError('Altegio request failed (422)', 422, undefined, {
+        problem: { code: 'validation_failed', errors },
+      })
+    );
+    await expect(
+      v3Tool(client, name).handler({
+        mode: 'apply',
+        ...target,
+        frames: [{ place: 'client', is_enabled: true, url }],
+        confirmation: 'REPLACE FRAMES FOR V3 APP 48',
+      })
+    ).rejects.toMatchObject({ status: 422, problem: { errors } });
+  });
+
+  test.each([
+    ['a repeated place', [client48, client48]],
+    ['an http address', [{ ...client48, url: 'http://app.example.test' }]],
+    ['an unknown place', [{ ...client48, place: 'visit' }]],
+    ['an unknown menu section', [{ ...client48, place: 'admin_page', menu_section: 'billing' }]],
+  ])('refuses %s before any request', async (_case, frames) => {
+    const client = new FakeClient();
+    await expect(
+      v3Tool(client, name).handler({ mode: 'plan', ...target, frames })
+    ).rejects.toThrow();
+    expect(client.v3Calls).toHaveLength(0);
+  });
+});
+
+describe('v3 image upload', () => {
+  const input = { partner_id: 3, marketplace_app_id: 48 };
+  const uploads = 'POST /developers/3/marketplace_apps/48/image_uploads';
+  const issued = {
+    object: 'marketplace_app_image_upload',
+    upload_url: 'https://api.example.test/api/direct_uploads',
+    upload_method: 'POST',
+    upload_token: 'ag_upl_3f9a',
+    expires_at: '2026-12-15T10:15:00Z',
+    max_bytes: 12582912,
+  };
+
+  test('returns the answer of the API with a ready curl command', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set(uploads, { status: 201, body: issued });
+    const target = v3Tool(client, 'integrations_hub_v3_create_image_upload');
+    expect(target.readOnly).toBeFalsy();
+    expect(target.destructive).toBeFalsy();
+    await expect(target.handler(input)).resolves.toEqual({
+      ...issued,
+      curl_command: `curl -H 'Authorization: Bearer ${issued.upload_token}' -H 'Content-Type: application/octet-stream' --data-binary @<path-to-file> '${issued.upload_url}'`,
+    });
+    expect(client.v3Calls).toHaveLength(1);
+    expect(client.v3Calls[0]!.options.body).toEqual({});
+  });
+
+  test('quotes the address for the shell', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set(uploads, {
+      status: 201,
+      body: { ...issued, upload_url: "https://x.test/'; touch pwned; '" },
+    });
+    const result = (await v3Tool(client, 'integrations_hub_v3_create_image_upload').handler(
+      input
+    )) as { curl_command: string };
+    expect(result.curl_command).toMatch(/ 'https:\/\/x\.test\/'\\''; touch pwned; '\\'''$/);
+  });
+
+  test('an answer without a token is an error, not a broken command', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set(uploads, { status: 201, body: {} });
+    await expect(
+      v3Tool(client, 'integrations_hub_v3_create_image_upload').handler(input)
+    ).rejects.toMatchObject({ status: 502 });
+  });
+
+  test('takes neither a file nor a mode', async () => {
+    const client = new FakeClient();
+    const target = v3Tool(client, 'integrations_hub_v3_create_image_upload');
+    await expect(target.handler({ ...input, file: 'aGk=' })).rejects.toThrow();
+    await expect(target.handler({ ...input, mode: 'plan' })).rejects.toThrow();
+    expect(client.v3Calls).toHaveLength(0);
+  });
+});
+
+describe('v3 language cards', () => {
+  const name = 'integrations_hub_v3_update_publication_locale';
+  const path = '/developers/3/marketplace_apps/48/publication_locales/35';
+  const target = { partner_id: 3, marketplace_app_id: 48, locale_id: 35 };
+
+  test('plan shows the current and the new value of the sent fields only', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set(`GET ${path}`, {
+      status: 200,
+      body: { id: 35, code: 'pt-PT', is_enabled: true, title: 'Old', questions: [] },
+    });
+    const result = await v3Tool(client, name).handler({
+      mode: 'plan',
+      ...target,
+      patch: { title: 'Lembretes', full_description: 'Texto' },
+    });
+    expect(result).toMatchObject({
+      applied: false,
+      language: 'pt-PT',
+      changes: {
+        title: { current: 'Old', proposed: 'Lembretes' },
+        full_description: { current: null, proposed: 'Texto' },
+      },
+    });
+    expect(Object.keys((result as { changes: object }).changes)).toHaveLength(2);
+    expect(JSON.stringify(result)).toMatch(/last write wins/);
+  });
+
+  test('plan warns before a language is disabled', async () => {
+    const result = await v3Tool(new FakeClient(), name).handler({
+      mode: 'plan',
+      ...target,
+      patch: { is_enabled: false },
+    });
+    expect(JSON.stringify(result)).toMatch(/Disables this language/);
+  });
+
+  test.each(['plan', 'apply'])('%s on an unknown language points to the list', async (mode) => {
+    const client = new FakeClient();
+    client.v3Responses.set(`GET ${path}`, problem(404, 'resource_not_found'));
+    client.v3Responses.set(`PATCH ${path}`, problem(404, 'resource_not_found'));
+    await expect(
+      v3Tool(client, name).handler({ mode, ...target, patch: { title: 'Lembretes' } })
+    ).rejects.toMatchObject({
+      status: 404,
+      message: expect.stringContaining('integrations_hub_v3_list_publication_locales'),
+    });
+  });
+
+  test('field errors of the API reach the caller with their pointers', async () => {
+    const client = new FakeClient();
+    const errors = [
+      { code: 'locale_not_enabled', source: 'path', pointer: 'locale_id', message: 'Enable it' },
+    ];
+    client.v3Responses.set(
+      `PATCH ${path}`,
+      new MarketplaceError('Altegio request failed (422)', 422, undefined, {
+        problem: { code: 'validation_failed', errors },
+      })
+    );
+    await expect(
+      v3Tool(client, name).handler({ mode: 'apply', ...target, patch: { title: 'Lembretes' } })
+    ).rejects.toMatchObject({ status: 422, problem: { errors } });
+  });
+
+  test.each([
+    ['an empty patch', {}],
+    ['disabling together with a text', { is_enabled: false, title: 'Lembretes' }],
+    ['version', { version: 3 }],
+    ['etag', { etag: 'publication_locale-48-35-v3' }],
+    ['a null title', { title: null }],
+    ['a base64 image', { promo_materials: [{ type: 'image', url: 'data:image/png;base64,aGk=' }] }],
+    ['31 feature lines', { features_description: Array.from({ length: 31 }, () => 'Line') }],
+  ])('refuses %s before any request', async (_case, patch) => {
+    const client = new FakeClient();
+    await expect(
+      v3Tool(client, name).handler({ mode: 'apply', ...target, patch })
+    ).rejects.toThrow();
+    expect(client.v3Calls).toHaveLength(0);
   });
 });

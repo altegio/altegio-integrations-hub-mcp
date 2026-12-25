@@ -39,6 +39,7 @@ const CONTROL_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
  * area code, or a run of 11–15 digits (Altegio ids are at most 10 digits).
  */
 const MASKS: readonly (readonly [RegExp, string])[] = [
+  [/\bag_upl_[A-Za-z0-9]+/g, '[secret]'],
   [/\b(Bearer|User)\s+[A-Za-z0-9._~+/=-]{16,}/g, '$1 [secret]'],
   [
     /\b(user_token|partner_token|access_token|token|password)(["']?\s*[:=]\s*["']?)[^\s"',;}]+/gi,
