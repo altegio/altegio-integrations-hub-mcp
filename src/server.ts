@@ -159,7 +159,10 @@ export function createServer(config: Config, options: ServerOptions = {}): Serve
           signal: extra.mcpReq.signal,
         },
         async () => {
-          await gate?.assert(!spec.readOnly && args.mode === 'apply' ? 'write' : 'read');
+          // A write tool without a plan mode writes on every call.
+          const writes =
+            !spec.readOnly && (args.mode === 'apply' || !('mode' in spec.schema.shape));
+          await gate?.assert(writes ? 'write' : 'read');
           return spec.handler(args, { correlation: callCorrelation(server, extra) });
         }
       );
