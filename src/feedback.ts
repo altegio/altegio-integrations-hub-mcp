@@ -251,6 +251,7 @@ interface FeedbackReceipt {
 export function feedbackTool(): ToolSpec {
   return {
     name: FEEDBACK_TOOL,
+    title: 'Report a bug or missing capability',
     description:
       'Report a bug or a missing capability of this server or the Altegio API to the team that runs it. ' +
       'bug: a tool failed or answered wrongly; feature_request: no tool does what the task needs. ' +

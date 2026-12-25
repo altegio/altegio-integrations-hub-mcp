@@ -77,12 +77,14 @@ function toTool(spec: ToolSpec): Tool {
   const jsonSchema = z.toJSONSchema(spec.schema) as Tool['inputSchema'];
   return {
     name: spec.name,
+    title: spec.title,
     description: spec.description,
     inputSchema: jsonSchema,
     outputSchema: spec.outputSchema
       ? (z.toJSONSchema(spec.outputSchema) as Tool['outputSchema'])
       : undefined,
     annotations: {
+      title: spec.title,
       readOnlyHint: spec.readOnly,
       destructiveHint: spec.destructive,
       idempotentHint: spec.idempotent ?? spec.readOnly,

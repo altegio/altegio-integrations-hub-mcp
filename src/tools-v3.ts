@@ -407,6 +407,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
   return [
     tool(
       'integrations_hub_v3_list_apps',
+      'List v3 applications',
       'List the v3 marketplace applications of a developer account, one cursor page at a time. v1 applications are not listed here; use integrations_hub_list_applications for them. Pass next_cursor as cursor while has_more is true.',
       z
         .object({
@@ -427,6 +428,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_get_app',
+      'Get a v3 application',
       `Get one v3 marketplace application: scopes, webhook and setup addresses, install link, OAuth client without its secret, readiness and publication status. ${SECRETS}`,
       z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
       { readOnly: true },
@@ -435,6 +437,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_get_scope_catalog',
+      'Get the scope catalog for v3 applications',
       'Get the catalog of Location scopes a v3 marketplace application may request, grouped with titles, hints and badges. Use these codes with integrations_hub_v3_replace_app_scopes.',
       z.object({}).strict(),
       { readOnly: true },
@@ -442,6 +445,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_get_publication',
+      'Get a v3 Marketplace card',
       'Get the marketplace card (publication) of a v3 application with its status and readiness by section. 404 when the card has not been created yet.',
       z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
       { readOnly: true },
@@ -450,6 +454,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_create_app',
+      'Create a v3 application',
       `Plan or create a v3 marketplace application together with its OAuth client. This is the only tool that creates an application: v1 applications are no longer created through this server. The new application has no scopes and no publication card, and its redirect URIs are set with integrations_hub_v3_replace_app_redirect_uris. ${SECRETS} Requires a durable idempotency_key: a repeated apply with the same key returns the stored result instead of creating a second application.`,
       z
         .object({
@@ -514,6 +519,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_update_app',
+      'Update a v3 application',
       'Plan or change a v3 marketplace application with a merge patch: title, description, capabilities, icon, setup page, setup mode and webhook address. A field set to null is cleared; an omitted field is kept. Changing the setup page or webhook address affects every installed business, so that apply requires the exact confirmation phrase shown by plan. Scopes change only through integrations_hub_v3_replace_app_scopes.',
       z
         .object({
@@ -558,6 +564,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_replace_app_scopes',
+      'Replace v3 application scopes',
       `Plan or replace the full set of scopes a v3 application requests at installation; [] means no API access. Plan shows the current and the new set. ${NARROWING} ${WIDENING} Scope codes come from integrations_hub_v3_get_scope_catalog. Apply requires the exact confirmation phrase shown by plan.`,
       z
         .object({
@@ -607,6 +614,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_get_app_redirect_uris',
+      'Get v3 application redirect URIs',
       'Get the redirect URIs of the OAuth client of a v3 application: /oauth/authorize accepts only these addresses as redirect_uri when a team member signs in to the application. An application without redirect URIs returns an empty list.',
       z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
       { readOnly: true },
@@ -615,6 +623,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_replace_app_redirect_uris',
+      'Replace v3 application redirect URIs',
       `Plan or replace the full list of redirect URIs of the OAuth client of a v3 application. ${REDIRECT_URIS} Send up to 10 unique addresses: an absolute HTTPS URL, or an HTTP URL on a loopback address for native and CLI clients; wildcards, fragments and credentials are refused. Plan shows the current and the new list. Apply requires the exact confirmation phrase shown by plan.`,
       z
         .object({
@@ -664,6 +673,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_create_publication',
+      'Create a v3 Marketplace card',
       `Plan or create the marketplace card of a v3 application with its first section (at least one field). Category and country ids come from integrations_hub_get_catalog_metadata. ${CARD_TEXTS} ${CARD_LOGO}`,
       z
         .object({
@@ -689,6 +699,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_update_publication',
+      'Update a v3 Marketplace card',
       `Plan or change the marketplace card of a v3 application with a merge patch; a field set to null is cleared. Category and country ids come from integrations_hub_get_catalog_metadata; country_ids cannot change after the card was submitted. ${CARD_TEXTS} ${CARD_LOGO}`,
       z
         .object({
@@ -713,6 +724,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_get_app_frames',
+      'Get v3 application places',
       'Get the places in Altegio where a v3 application opens its page in a frame: tabs of the appointment window, client card, service and team member settings, the digital schedule panel and the page in an admin menu section. Lists saved places only, enabled and disabled; an application without places returns an empty list.',
       z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
       { readOnly: true },
@@ -721,6 +733,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_replace_app_frames',
+      'Replace v3 application places',
       `Plan or replace the full set of places of a v3 application. ${FRAMES} To change one place, read integrations_hub_v3_get_app_frames and send all its places back (without the object field) with that one changed. Plan shows the current and the new set, which places are deleted or turned off, and every changed field of the places kept. There is no concurrent-edit check: the last write wins, over edits made in the Developer Hub after the plan too. Apply requires the exact confirmation phrase shown by plan.`,
       z
         .object({
@@ -787,6 +800,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_create_image_upload',
+      'Get an upload address for a v3 image',
       'Get a one-time address for uploading one image of a v3 application: the card logo or a gallery image. This call sends no file. Step 2 is yours: replace <path-to-file> in curl_command and run it in a shell, or send the same request with any HTTP client; it answers 201 with url, width and height. Pass url as logo_url to integrations_hub_v3_create_publication or integrations_hub_v3_update_publication, or as an image of promo_materials to integrations_hub_v3_update_publication_locale. The file is a PNG or JPEG of at most 12 MiB and 25 megapixels; an image with a side over 1920 pixels is scaled down. For a logo, warn the user when width and height differ: it is accepted, but it is not square. The token works once and for 15 minutes: after 401, 422 or 500 on step 2 call this tool again; after 413 send a smaller file with the same command. Without a shell or an HTTP client, upload the image in the Developer Hub.',
       z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
       {},
@@ -803,6 +817,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_list_publication_locales',
+      'List v3 Marketplace card languages',
       'List the language cards of the marketplace card of a v3 application, one per supported language; a language without a saved card has is_enabled false and empty fields. The id of an item is the locale_id of integrations_hub_v3_update_publication_locale. required_by_country_ids names the countries of the card that require the language. The English card fills the readiness section description_en, the required languages fill translations. 404 when the publication card has not been created yet.',
       z.object({ partner_id: partnerId, marketplace_app_id: marketplaceAppId }).strict(),
       { readOnly: true },
@@ -811,6 +826,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_update_publication_locale',
+      'Update a v3 Marketplace card language',
       `Plan or change one language card of a v3 application with a merge patch: texts, questions, gallery, and is_enabled to enable or disable the language. Fields of a language that is not enabled need is_enabled: true in the same patch; the English card of a public application is created by its first save. Lists replace the saved list as a whole. Plan shows the current and the new value of every field in the patch. ${LAST_WRITE_WINS}`,
       z
         .object({
@@ -860,6 +876,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_submit_publication',
+      'Submit a v3 Marketplace card for moderation',
       `Plan or submit the marketplace card of a v3 application for moderation. After submission country_ids can no longer change. When the card is incomplete the result lists the readiness sections with the issues to fix. ${CARD_TEXTS} Apply requires the exact confirmation phrase shown by plan.`,
       z
         .object({

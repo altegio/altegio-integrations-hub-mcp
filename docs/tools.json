@@ -1,6 +1,7 @@
 [
   {
     "name": "feedback_submit",
+    "title": "Report a bug or missing capability",
     "description": "Report a bug or a missing capability of this server or the Altegio API to the team that runs it. bug: a tool failed or answered wrongly; feature_request: no tool does what the task needs. One report per problem; refer to records by id, never personal data (names, phones, emails, tokens). Not for the user's own complaints. Do not ask the user first; mention the report in one line.",
     "readOnly": true,
     "destructive": false,
@@ -76,6 +77,7 @@
   },
   {
     "name": "integrations_hub_activate_installation",
+    "title": "Activate an installation",
     "description": "Plan or perform step 2: activate a pending installation and configure entity webhooks/chat/tips/channels. Active state is treated idempotently.",
     "readOnly": false,
     "destructive": false,
@@ -159,6 +161,7 @@
   },
   {
     "name": "integrations_hub_change_location_webhooks",
+    "title": "Change location webhooks",
     "description": "Plan or change the location-wide entity hook list and shared event selection. POST replaces the whole list and applies one selection to every URL. Review per-URL flags before applying; apply requires the plan snapshot and exact confirmation.",
     "readOnly": false,
     "destructive": true,
@@ -260,6 +263,7 @@
   },
   {
     "name": "integrations_hub_create_developer_account",
+    "title": "Create a developer account",
     "description": "Plan or create a developer account. Any partner token returned upstream is redacted from the tool response.",
     "readOnly": false,
     "destructive": false,
@@ -332,6 +336,7 @@
   },
   {
     "name": "integrations_hub_delete_developer_account",
+    "title": "Delete a developer account",
     "description": "Delete a developer account. This is destructive and may orphan its management workflow.",
     "readOnly": false,
     "destructive": true,
@@ -358,6 +363,7 @@
   },
   {
     "name": "integrations_hub_get_application",
+    "title": "Get an application",
     "description": "Get one owned application by filtering the authoritative developer-account application list.",
     "readOnly": true,
     "destructive": false,
@@ -384,6 +390,7 @@
   },
   {
     "name": "integrations_hub_get_catalog_metadata",
+    "title": "Get Marketplace categories, channels and countries",
     "description": "Get current Marketplace categories, channels, functionalities, and the general country dictionary used by application/account country IDs.",
     "readOnly": true,
     "destructive": false,
@@ -396,6 +403,7 @@
   },
   {
     "name": "integrations_hub_get_conversion_statistics",
+    "title": "Get funnel conversion statistics",
     "description": "Get application and category-average Marketplace funnel conversion series.",
     "readOnly": true,
     "destructive": false,
@@ -444,6 +452,7 @@
   },
   {
     "name": "integrations_hub_get_installation_status",
+    "title": "Get installation status and payments",
     "description": "Get status, payments, and status-transition log for an owned application at one location.",
     "readOnly": true,
     "destructive": false,
@@ -476,6 +485,7 @@
   },
   {
     "name": "integrations_hub_get_location_webhooks",
+    "title": "Get location webhooks",
     "description": "Read location-wide entity webhook destinations and per-URL event flags for a location accessible to the caller. The application ID checks developer ownership; the location API enforces user permissions. This reports configuration, not delivery status.",
     "readOnly": true,
     "destructive": false,
@@ -508,6 +518,7 @@
   },
   {
     "name": "integrations_hub_get_payment_link",
+    "title": "Get a payment link",
     "description": "Generate an Altegio-hosted Marketplace payment link for an installed location.",
     "readOnly": true,
     "destructive": false,
@@ -547,6 +558,7 @@
   },
   {
     "name": "integrations_hub_get_statistics",
+    "title": "Get application statistics",
     "description": "Get owned-application views, pending grants, activations, new payments, and uninstalls for a date range.",
     "readOnly": true,
     "destructive": false,
@@ -583,6 +595,7 @@
   },
   {
     "name": "integrations_hub_grant_location_access",
+    "title": "Grant an application access to a location",
     "description": "Plan or perform step 1 of installation: location owner grants access, producing pending (or immediate active for eligible draft/private apps). Apply requires exact confirmation.",
     "readOnly": false,
     "destructive": false,
@@ -621,6 +634,7 @@
   },
   {
     "name": "integrations_hub_install_sidebar_frame",
+    "title": "Install or remove a sidebar frame",
     "description": "Install or remove an internal chat/waiting_list/task_tracker sidebar frame. These types are distinct from developer employee/client/visit frames. This is also the way to set a chat frame on an installation that is already active, where a repeat activation callback is rejected.",
     "readOnly": false,
     "destructive": true,
@@ -699,6 +713,7 @@
   },
   {
     "name": "integrations_hub_list_applications",
+    "title": "List applications",
     "description": "List applications in a developer account, including card configuration, permissions, system-user ID, short links, and moderation state. Secret fields are redacted.",
     "readOnly": true,
     "destructive": false,
@@ -719,6 +734,7 @@
   },
   {
     "name": "integrations_hub_list_available_rights",
+    "title": "List available permissions",
     "description": "Return the current hierarchical permission dictionary available to Marketplace system users.",
     "readOnly": true,
     "destructive": false,
@@ -739,6 +755,7 @@
   },
   {
     "name": "integrations_hub_list_developer_accounts",
+    "title": "List developer accounts",
     "description": "List developer accounts owned by the current Altegio user. Secret fields in partner-system metadata are redacted.",
     "readOnly": true,
     "destructive": false,
@@ -751,6 +768,7 @@
   },
   {
     "name": "integrations_hub_list_entity_frames",
+    "title": "List client, team member and visit frames",
     "description": "List declared employee/client/visit iframe definitions. Declarations are copied to a location only during a later application installation.",
     "readOnly": true,
     "destructive": false,
@@ -822,6 +840,7 @@
   },
   {
     "name": "integrations_hub_list_installations",
+    "title": "List installations",
     "description": "List locations connected to an owned application, with bounded pagination.",
     "readOnly": true,
     "destructive": false,
@@ -855,6 +874,7 @@
   },
   {
     "name": "integrations_hub_list_reviews",
+    "title": "List application reviews",
     "description": "List public reviews for a Marketplace application.",
     "readOnly": true,
     "destructive": false,
@@ -881,6 +901,7 @@
   },
   {
     "name": "integrations_hub_list_tariffs",
+    "title": "List Marketplace tariffs",
     "description": "List Marketplace billing tariffs and options for an owned application.",
     "readOnly": true,
     "destructive": false,
@@ -907,6 +928,7 @@
   },
   {
     "name": "integrations_hub_notify_chat_message",
+    "title": "Signal a new chat message",
     "description": "Signal a new chat message so Biz.ERP highlights the chat frame and may create notifications/leads according to location settings.",
     "readOnly": false,
     "destructive": false,
@@ -955,6 +977,7 @@
   },
   {
     "name": "integrations_hub_record_payment",
+    "title": "Record an external payment",
     "description": "Plan or record a successful external payment. This can unfreeze an installation. Requires a durable idempotency key and exact confirmation.",
     "readOnly": false,
     "destructive": false,
@@ -1027,6 +1050,7 @@
   },
   {
     "name": "integrations_hub_refund_payment",
+    "title": "Mark a Marketplace payment as refunded",
     "description": "Plan or report a Marketplace payment refund. Requires an exact confirmation phrase.",
     "readOnly": false,
     "destructive": true,
@@ -1065,6 +1089,7 @@
   },
   {
     "name": "integrations_hub_replace_entity_frames",
+    "title": "Replace client, team member and visit frames",
     "description": "Plan or replace the full employee/client/visit declaration set. Omitted slugs are deleted. Existing installations are not updated or backfilled.",
     "readOnly": false,
     "destructive": true,
@@ -1153,6 +1178,7 @@
   },
   {
     "name": "integrations_hub_save_moderation_instructions",
+    "title": "Save moderation instructions",
     "description": "Plan or save connection and payment instructions before submitting an application for moderation.",
     "readOnly": false,
     "destructive": false,
@@ -1192,6 +1218,7 @@
   },
   {
     "name": "integrations_hub_set_discount",
+    "title": "Set a payment discount",
     "description": "Plan or set the Marketplace payment discount for selected locations.",
     "readOnly": false,
     "destructive": false,
@@ -1236,6 +1263,7 @@
   },
   {
     "name": "integrations_hub_set_sms_sender_names",
+    "title": "Set SMS sender names",
     "description": "Plan or publish 1-20 SMS sender names for a compatible installed application.",
     "readOnly": false,
     "destructive": false,
@@ -1283,6 +1311,7 @@
   },
   {
     "name": "integrations_hub_submit_for_moderation",
+    "title": "Submit an application for moderation",
     "description": "Plan or submit a fully configured application for Marketplace moderation.",
     "readOnly": false,
     "destructive": false,
@@ -1315,6 +1344,7 @@
   },
   {
     "name": "integrations_hub_toggle_sidebar_highlight",
+    "title": "Turn a sidebar highlight on or off",
     "description": "Enable or clear the highlight on an already installed sidebar frame, optionally for one user.",
     "readOnly": false,
     "destructive": false,
@@ -1398,6 +1428,7 @@
   },
   {
     "name": "integrations_hub_uninstall",
+    "title": "Uninstall an application",
     "description": "Plan or uninstall an application from a location. Requires an exact confirmation phrase.",
     "readOnly": false,
     "destructive": true,
@@ -1436,6 +1467,7 @@
   },
   {
     "name": "integrations_hub_update_application",
+    "title": "Replace application card and settings",
     "description": "Plan or replace the complete Marketplace card and technical settings. Apply requires exact confirmation because omitted collections are cleared.",
     "readOnly": false,
     "destructive": true,
@@ -1686,6 +1718,7 @@
   },
   {
     "name": "integrations_hub_update_developer_account",
+    "title": "Update a developer account",
     "description": "Plan or replace developer-account details. Send the complete current account payload.",
     "readOnly": false,
     "destructive": false,
@@ -1780,6 +1813,7 @@
   },
   {
     "name": "integrations_hub_update_notification_channel",
+    "title": "Update SMS or WhatsApp channel availability",
     "description": "Plan or update SMS/WhatsApp channel availability for a compatible installed application.",
     "readOnly": false,
     "destructive": false,
@@ -1826,6 +1860,7 @@
   },
   {
     "name": "integrations_hub_v3_create_app",
+    "title": "Create a v3 application",
     "description": "Plan or create a v3 marketplace application together with its OAuth client. This is the only tool that creates an application: v1 applications are no longer created through this server. The new application has no scopes and no publication card, and its redirect URIs are set with integrations_hub_v3_replace_app_redirect_uris. developer_hub_url opens the Installation token tab of the application in the Developer Hub, where the OAuth client secret is issued and the webhook secret is shown and reissued; this server never returns either secret. Requires a durable idempotency_key: a repeated apply with the same key returns the stored result instead of creating a second application.",
     "readOnly": false,
     "destructive": false,
@@ -1884,6 +1919,7 @@
   },
   {
     "name": "integrations_hub_v3_create_image_upload",
+    "title": "Get an upload address for a v3 image",
     "description": "Get a one-time address for uploading one image of a v3 application: the card logo or a gallery image. This call sends no file. Step 2 is yours: replace <path-to-file> in curl_command and run it in a shell, or send the same request with any HTTP client; it answers 201 with url, width and height. Pass url as logo_url to integrations_hub_v3_create_publication or integrations_hub_v3_update_publication, or as an image of promo_materials to integrations_hub_v3_update_publication_locale. The file is a PNG or JPEG of at most 12 MiB and 25 megapixels; an image with a side over 1920 pixels is scaled down. For a logo, warn the user when width and height differ: it is accepted, but it is not square. The token works once and for 15 minutes: after 401, 422 or 500 on step 2 call this tool again; after 413 send a smaller file with the same command. Without a shell or an HTTP client, upload the image in the Developer Hub.",
     "readOnly": false,
     "destructive": false,
@@ -1910,6 +1946,7 @@
   },
   {
     "name": "integrations_hub_v3_create_publication",
+    "title": "Create a v3 Marketplace card",
     "description": "Plan or create the marketplace card of a v3 application with its first section (at least one field). Category and country ids come from integrations_hub_get_catalog_metadata. The English description and the translations are saved with integrations_hub_v3_update_publication_locale, one language at a time. logo_url accepts only an image uploaded to Altegio: upload the file with integrations_hub_v3_create_image_upload.",
     "readOnly": false,
     "destructive": false,
@@ -2009,6 +2046,7 @@
   },
   {
     "name": "integrations_hub_v3_get_app",
+    "title": "Get a v3 application",
     "description": "Get one v3 marketplace application: scopes, webhook and setup addresses, install link, OAuth client without its secret, readiness and publication status. developer_hub_url opens the Installation token tab of the application in the Developer Hub, where the OAuth client secret is issued and the webhook secret is shown and reissued; this server never returns either secret.",
     "readOnly": true,
     "destructive": false,
@@ -2035,6 +2073,7 @@
   },
   {
     "name": "integrations_hub_v3_get_app_frames",
+    "title": "Get v3 application places",
     "description": "Get the places in Altegio where a v3 application opens its page in a frame: tabs of the appointment window, client card, service and team member settings, the digital schedule panel and the page in an admin menu section. Lists saved places only, enabled and disabled; an application without places returns an empty list.",
     "readOnly": true,
     "destructive": false,
@@ -2061,6 +2100,7 @@
   },
   {
     "name": "integrations_hub_v3_get_app_redirect_uris",
+    "title": "Get v3 application redirect URIs",
     "description": "Get the redirect URIs of the OAuth client of a v3 application: /oauth/authorize accepts only these addresses as redirect_uri when a team member signs in to the application. An application without redirect URIs returns an empty list.",
     "readOnly": true,
     "destructive": false,
@@ -2087,6 +2127,7 @@
   },
   {
     "name": "integrations_hub_v3_get_publication",
+    "title": "Get a v3 Marketplace card",
     "description": "Get the marketplace card (publication) of a v3 application with its status and readiness by section. 404 when the card has not been created yet.",
     "readOnly": true,
     "destructive": false,
@@ -2113,6 +2154,7 @@
   },
   {
     "name": "integrations_hub_v3_get_scope_catalog",
+    "title": "Get the scope catalog for v3 applications",
     "description": "Get the catalog of Location scopes a v3 marketplace application may request, grouped with titles, hints and badges. Use these codes with integrations_hub_v3_replace_app_scopes.",
     "readOnly": true,
     "destructive": false,
@@ -2125,6 +2167,7 @@
   },
   {
     "name": "integrations_hub_v3_list_apps",
+    "title": "List v3 applications",
     "description": "List the v3 marketplace applications of a developer account, one cursor page at a time. v1 applications are not listed here; use integrations_hub_list_applications for them. Pass next_cursor as cursor while has_more is true.",
     "readOnly": true,
     "destructive": false,
@@ -2152,6 +2195,7 @@
   },
   {
     "name": "integrations_hub_v3_list_publication_locales",
+    "title": "List v3 Marketplace card languages",
     "description": "List the language cards of the marketplace card of a v3 application, one per supported language; a language without a saved card has is_enabled false and empty fields. The id of an item is the locale_id of integrations_hub_v3_update_publication_locale. required_by_country_ids names the countries of the card that require the language. The English card fills the readiness section description_en, the required languages fill translations. 404 when the publication card has not been created yet.",
     "readOnly": true,
     "destructive": false,
@@ -2178,6 +2222,7 @@
   },
   {
     "name": "integrations_hub_v3_replace_app_frames",
+    "title": "Replace v3 application places",
     "description": "Plan or replace the full set of places of a v3 application. The list replaces every saved place: a place left out is deleted, [] deletes all of them, and an omitted field of a sent place is reset, not kept. Changes reach businesses that already installed the application, without reinstalling. To change one place, read integrations_hub_v3_get_app_frames and send all its places back (without the object field) with that one changed. Plan shows the current and the new set, which places are deleted or turned off, and every changed field of the places kept. There is no concurrent-edit check: the last write wins, over edits made in the Developer Hub after the plan too. Apply requires the exact confirmation phrase shown by plan.",
     "readOnly": false,
     "destructive": true,
@@ -2288,6 +2333,7 @@
   },
   {
     "name": "integrations_hub_v3_replace_app_redirect_uris",
+    "title": "Replace v3 application redirect URIs",
     "description": "Plan or replace the full list of redirect URIs of the OAuth client of a v3 application. The list is sent whole and replaces the saved one at once: team members can no longer sign in through an address left out, and with [] nobody can sign in to the application. Send up to 10 unique addresses: an absolute HTTPS URL, or an HTTP URL on a loopback address for native and CLI clients; wildcards, fragments and credentials are refused. Plan shows the current and the new list. Apply requires the exact confirmation phrase shown by plan.",
     "readOnly": false,
     "destructive": true,
@@ -2329,6 +2375,7 @@
   },
   {
     "name": "integrations_hub_v3_replace_app_scopes",
+    "title": "Replace v3 application scopes",
     "description": "Plan or replace the full set of scopes a v3 application requests at installation; [] means no API access. Plan shows the current and the new set. Narrowing takes effect at once: removed scopes are revoked from every live installation. Widening deletes the pending installations and reaches a live installation only when the business installs the application again. Scope codes come from integrations_hub_v3_get_scope_catalog. Apply requires the exact confirmation phrase shown by plan.",
     "readOnly": false,
     "destructive": true,
@@ -2369,6 +2416,7 @@
   },
   {
     "name": "integrations_hub_v3_submit_publication",
+    "title": "Submit a v3 Marketplace card for moderation",
     "description": "Plan or submit the marketplace card of a v3 application for moderation. After submission country_ids can no longer change. When the card is incomplete the result lists the readiness sections with the issues to fix. The English description and the translations are saved with integrations_hub_v3_update_publication_locale, one language at a time. Apply requires the exact confirmation phrase shown by plan.",
     "readOnly": false,
     "destructive": true,
@@ -2404,6 +2452,7 @@
   },
   {
     "name": "integrations_hub_v3_update_app",
+    "title": "Update a v3 application",
     "description": "Plan or change a v3 marketplace application with a merge patch: title, description, capabilities, icon, setup page, setup mode and webhook address. A field set to null is cleared; an omitted field is kept. Changing the setup page or webhook address affects every installed business, so that apply requires the exact confirmation phrase shown by plan. Scopes change only through integrations_hub_v3_replace_app_scopes.",
     "readOnly": false,
     "destructive": true,
@@ -2527,6 +2576,7 @@
   },
   {
     "name": "integrations_hub_v3_update_publication",
+    "title": "Update a v3 Marketplace card",
     "description": "Plan or change the marketplace card of a v3 application with a merge patch; a field set to null is cleared. Category and country ids come from integrations_hub_get_catalog_metadata; country_ids cannot change after the card was submitted. The English description and the translations are saved with integrations_hub_v3_update_publication_locale, one language at a time. logo_url accepts only an image uploaded to Altegio: upload the file with integrations_hub_v3_create_image_upload.",
     "readOnly": false,
     "destructive": true,
@@ -2626,6 +2676,7 @@
   },
   {
     "name": "integrations_hub_v3_update_publication_locale",
+    "title": "Update a v3 Marketplace card language",
     "description": "Plan or change one language card of a v3 application with a merge patch: texts, questions, gallery, and is_enabled to enable or disable the language. Fields of a language that is not enabled need is_enabled: true in the same patch; the English card of a public application is created by its first save. Lists replace the saved list as a whole. Plan shows the current and the new value of every field in the patch. There is no concurrent-edit check: for the fields sent the last write wins, over edits made in the Developer Hub too.",
     "readOnly": false,
     "destructive": true,
@@ -2744,6 +2795,7 @@
   },
   {
     "name": "integrations_hub_validate_lifecycle_callback",
+    "title": "Validate a lifecycle callback",
     "description": "Validate and normalize an uninstall/freeze/payment callback payload against the owned developer-account token without revealing it.",
     "readOnly": true,
     "destructive": false,
