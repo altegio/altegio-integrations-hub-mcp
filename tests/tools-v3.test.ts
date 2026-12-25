@@ -863,6 +863,51 @@ describe('v3 app frames', () => {
     expect(client.v3Calls.map(({ options }) => options.method ?? 'GET')).toEqual(['GET']);
   });
 
+  test('plan names the fields an omission resets', async () => {
+    const client = new FakeClient();
+    client.v3Responses.set(`GET ${path}`, {
+      status: 200,
+      body: {
+        object: 'list',
+        data: [
+          { ...saved('client'), show_in_appointment: true },
+          { ...saved('admin_page'), is_enabled: false, menu_section: 'clients' },
+          saved('service'),
+        ],
+      },
+    });
+    const result = await v3Tool(client, name).handler({
+      mode: 'plan',
+      ...target,
+      frames: [
+        client48,
+        { place: 'admin_page', is_enabled: false, url },
+        { ...client48, place: 'service', title: ' Documents ' },
+      ],
+    });
+    expect(result).toMatchObject({ deleted: [], turned_off: [] });
+    expect((result as { changed: unknown }).changed).toEqual({
+      client: { show_in_appointment: { current: true, proposed: false } },
+      admin_page: {
+        title: { current: 'Documents', proposed: null },
+        menu_section: { current: 'clients', proposed: null },
+      },
+    });
+  });
+
+  test.each([
+    ['a page', '<html></html>'],
+    ['no list', {}],
+    ['an empty list value', { data: null }],
+    ['a broken item', { data: [null] }],
+  ])('plan fails on %s instead of reporting no losses', async (_case, body) => {
+    const client = new FakeClient();
+    client.v3Responses.set(`GET ${path}`, { status: 200, body });
+    await expect(
+      v3Tool(client, name).handler({ mode: 'plan', ...target, frames: [] })
+    ).rejects.toMatchObject({ status: 502 });
+  });
+
   test('apply needs the phrase, then puts the whole set', async () => {
     const client = new FakeClient();
     const input = { mode: 'apply', ...target, frames: [client48] };

@@ -165,6 +165,7 @@ const appFrame = z
       ),
     title: z
       .string()
+      .trim()
       .max(30)
       .nullable()
       .optional()
@@ -179,13 +180,48 @@ const appFrame = z
       .boolean()
       .nullable()
       .optional()
-      .describe('Only for client: also show the client tab in the appointment window'),
+      .describe(
+        'Only for client: also show the client tab in the appointment window; omitted means false'
+      ),
     menu_section: menuSection
       .nullable()
       .optional()
       .describe('Only for admin_page and required for an enabled one: the admin menu section'),
   })
   .strict();
+
+type Frame = z.infer<typeof appFrame>;
+type FrameState = Record<
+  'is_enabled' | 'title' | 'url' | 'show_in_appointment' | 'menu_section',
+  string | boolean | null
+>;
+
+/** The place as the API saves it: an omitted field is reset, a blank text is null. */
+function savedFrame(frame: Frame): FrameState {
+  return {
+    is_enabled: frame.is_enabled,
+    title: frame.title?.trim() || null,
+    url: frame.url?.trim() || null,
+    show_in_appointment: frame.show_in_appointment ?? (frame.place === 'client' ? false : null),
+    menu_section: frame.menu_section ?? null,
+  };
+}
+
+function currentFrames(body: unknown): Frame[] {
+  const { data } = (body ?? {}) as { data?: unknown };
+  const known =
+    Array.isArray(data) &&
+    data.every(
+      (item: Partial<Frame> | null) =>
+        typeof item?.place === 'string' && typeof item.is_enabled === 'boolean'
+    );
+  if (!known)
+    throw new MarketplaceError(
+      'The API answered without the list of saved places, so the plan cannot tell what would be lost.',
+      502
+    );
+  return data as Frame[];
+}
 
 const localeId = positiveId.describe(
   'Language id: the id of an item of integrations_hub_v3_list_publication_locales'
@@ -201,18 +237,21 @@ const localePatch = z
       ),
     title: z
       .string()
+      .trim()
       .min(3)
       .max(255)
       .optional()
       .describe('3-255 characters; Latin letters only in the English card'),
     short_description: z
       .string()
+      .trim()
       .min(3)
       .max(70)
       .optional()
       .describe('3-70 characters; Latin letters only in the English card'),
     full_description: z
       .string()
+      .trim()
       .max(3000)
       .nullable()
       .optional()
@@ -256,7 +295,7 @@ const NARROWING =
 const WIDENING =
   'Widening deletes the pending installations and reaches a live installation only when the business installs the application again.';
 const FRAMES =
-  'The list replaces every saved place: a place left out is deleted, [] deletes all of them. Changes reach businesses that already installed the application, without reinstalling.';
+  'The list replaces every saved place: a place left out is deleted, [] deletes all of them, and an omitted field of a sent place is reset, not kept. Changes reach businesses that already installed the application, without reinstalling.';
 const REDIRECT_URIS =
   'The list is sent whole and replaces the saved one at once: team members can no longer sign in through an address left out, and with [] nobody can sign in to the application.';
 const SECRETS =
@@ -682,7 +721,7 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
     ),
     tool(
       'integrations_hub_v3_replace_app_frames',
-      `Plan or replace the full set of places of a v3 application. ${FRAMES} To change one place, read integrations_hub_v3_get_app_frames and send all its places back (without the object field) with that one changed. Plan shows the current and the new set, and which places are deleted or turned off. Apply requires the exact confirmation phrase shown by plan.`,
+      `Plan or replace the full set of places of a v3 application. ${FRAMES} To change one place, read integrations_hub_v3_get_app_frames and send all its places back (without the object field) with that one changed. Plan shows the current and the new set, which places are deleted or turned off, and every changed field of the places kept. There is no concurrent-edit check: the last write wins, over edits made in the Developer Hub after the plan too. Apply requires the exact confirmation phrase shown by plan.`,
       z
         .object({
           mode,
@@ -706,16 +745,21 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
         const path = `${appPath(partner_id, marketplace_app_id)}/frames`;
         const phrase = `REPLACE FRAMES FOR V3 APP ${marketplace_app_id}`;
         if (applyMode === 'plan') {
-          const { body } = await v3(path);
-          const { data } = (body ?? {}) as { data?: unknown };
-          const current = Array.isArray(data)
-            ? (data as Array<{ place: string; is_enabled: boolean }>)
-            : [];
-          const kept = new Map<string, boolean>(
+          const current = currentFrames((await v3(path)).body);
+          const kept = new Map(
             frames
-              .filter(({ is_enabled, title, url }) => is_enabled || title?.trim() || url)
-              .map(({ place, is_enabled }) => [place, is_enabled])
+              .map((frame) => [frame.place, savedFrame(frame)] as const)
+              .filter(([, { is_enabled, title, url }]) => is_enabled || title || url)
           );
+          const changed = current.flatMap((frame) => {
+            const next = kept.get(frame.place);
+            if (!next) return [];
+            const now = savedFrame(frame);
+            const fields = (Object.keys(next) as Array<keyof FrameState>)
+              .filter((field) => next[field] !== now[field])
+              .map((field) => [field, { current: now[field], proposed: next[field] }] as const);
+            return fields.length ? [[frame.place, Object.fromEntries(fields)] as const] : [];
+          });
           return {
             ...planned({
               operation,
@@ -728,8 +772,11 @@ export function buildV3Tools({ client, idempotency, appBase }: V3ToolDeps): Tool
             proposed_frames: frames,
             deleted: current.map(({ place }) => place).filter((place) => !kept.has(place)),
             turned_off: current
-              .filter(({ place, is_enabled }) => is_enabled && kept.get(place) === false)
+              .filter(
+                ({ place, is_enabled }) => is_enabled && kept.get(place)?.is_enabled === false
+              )
               .map(({ place }) => place),
+            changed: Object.fromEntries(changed),
             consequences: [FRAMES],
           };
         }

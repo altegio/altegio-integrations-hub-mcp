@@ -2178,7 +2178,7 @@
   },
   {
     "name": "integrations_hub_v3_replace_app_frames",
-    "description": "Plan or replace the full set of places of a v3 application. The list replaces every saved place: a place left out is deleted, [] deletes all of them. Changes reach businesses that already installed the application, without reinstalling. To change one place, read integrations_hub_v3_get_app_frames and send all its places back (without the object field) with that one changed. Plan shows the current and the new set, and which places are deleted or turned off. Apply requires the exact confirmation phrase shown by plan.",
+    "description": "Plan or replace the full set of places of a v3 application. The list replaces every saved place: a place left out is deleted, [] deletes all of them, and an omitted field of a sent place is reset, not kept. Changes reach businesses that already installed the application, without reinstalling. To change one place, read integrations_hub_v3_get_app_frames and send all its places back (without the object field) with that one changed. Plan shows the current and the new set, which places are deleted or turned off, and every changed field of the places kept. There is no concurrent-edit check: the last write wins, over edits made in the Developer Hub after the plan too. Apply requires the exact confirmation phrase shown by plan.",
     "readOnly": false,
     "destructive": true,
     "inputSchema": {
@@ -2245,7 +2245,7 @@
                 ]
               },
               "show_in_appointment": {
-                "description": "Only for client: also show the client tab in the appointment window",
+                "description": "Only for client: also show the client tab in the appointment window; omitted means false",
                 "type": ["boolean", "null"]
               },
               "menu_section": {

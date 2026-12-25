@@ -338,6 +338,33 @@ describe('Hub grant gate over HTTP', () => {
     expect(grantRequests).toEqual(['GET Bearer ag_at_read']);
   });
 
+  const v3App = { partner_id: 3, marketplace_app_id: 48 };
+  test.each([
+    ['integrations_hub_v3_create_image_upload', {}, 'POST', 'image_uploads'],
+    [
+      'integrations_hub_v3_replace_app_frames',
+      { mode: 'apply', frames: [], confirmation: 'REPLACE FRAMES FOR V3 APP 48' },
+      'PUT',
+      'frames',
+    ],
+    [
+      'integrations_hub_v3_update_publication_locale',
+      { mode: 'apply', locale_id: 2, patch: { is_enabled: true } },
+      'PATCH',
+      'publication_locales/2',
+    ],
+  ])('%s needs the write grant', async (name, args, method, path) => {
+    await start(true);
+    const sessionId = await session();
+    const refused = await call(sessionId, 'ag_at_read', name, { ...v3App, ...args });
+    expect(refused).toContain('can read the Integrations Hub but cannot change it');
+    expect(v3Requests).toEqual([]);
+    await call(sessionId, 'ag_at_rw', name, { ...v3App, ...args });
+    expect(v3Requests).toEqual([
+      `${method} /developers/3/marketplace_apps/48/${path} Bearer ag_at_rw`,
+    ]);
+  });
+
   test('two callers on one session are gated by their own tokens', async () => {
     await start(true);
     const sessionId = await session();
