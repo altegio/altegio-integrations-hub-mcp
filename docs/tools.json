@@ -161,7 +161,7 @@
   },
   {
     "name": "integrations_hub_change_location_webhooks",
-    "title": "Change location webhooks",
+    "title": "Add, change or remove location webhooks",
     "description": "Plan or change the location-wide entity hook list and shared event selection. POST replaces the whole list and applies one selection to every URL. Review per-URL flags before applying; apply requires the plan snapshot and exact confirmation.",
     "readOnly": false,
     "destructive": true,
@@ -1919,7 +1919,7 @@
   },
   {
     "name": "integrations_hub_v3_create_image_upload",
-    "title": "Get an upload address for a v3 image",
+    "title": "Create an upload address for a v3 image",
     "description": "Get a one-time address for uploading one image of a v3 application: the card logo or a gallery image. This call sends no file. Step 2 is yours: replace <path-to-file> in curl_command and run it in a shell, or send the same request with any HTTP client; it answers 201 with url, width and height. Pass url as logo_url to integrations_hub_v3_create_publication or integrations_hub_v3_update_publication, or as an image of promo_materials to integrations_hub_v3_update_publication_locale. The file is a PNG or JPEG of at most 12 MiB and 25 megapixels; an image with a side over 1920 pixels is scaled down. For a logo, warn the user when width and height differ: it is accepted, but it is not square. The token works once and for 15 minutes: after 401, 422 or 500 on step 2 call this tool again; after 413 send a smaller file with the same command. Without a shell or an HTTP client, upload the image in the Developer Hub.",
     "readOnly": false,
     "destructive": false,

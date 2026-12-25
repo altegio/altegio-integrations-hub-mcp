@@ -244,7 +244,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_change_location_webhooks',
-      'Change location webhooks',
+      'Add, change or remove location webhooks',
       'Plan or change the location-wide entity hook list and shared event selection. POST replaces the whole list and applies one selection to every URL. Review per-URL flags before applying; apply requires the plan snapshot and exact confirmation.',
       z
         .object({
