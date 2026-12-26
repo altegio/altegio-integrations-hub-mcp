@@ -33,6 +33,8 @@ export interface ToolCall {
 
 export interface ToolSpec {
   name: string;
+  /** The name a person sees in a client; Anthropic's connector directory requires it. */
+  title: string;
   description: string;
   schema: z.ZodObject<z.ZodRawShape>;
   outputSchema?: z.ZodObject<z.ZodRawShape>;
@@ -49,6 +51,7 @@ export interface ToolSpec {
 
 export function tool<T extends z.ZodRawShape>(
   name: string,
+  title: string,
   description: string,
   schema: z.ZodObject<T>,
   annotations: {
@@ -60,6 +63,7 @@ export function tool<T extends z.ZodRawShape>(
 ): ToolSpec {
   return {
     name,
+    title,
     description,
     schema,
     outputSchema: annotations.outputSchema,
@@ -227,6 +231,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     feedbackTool(),
     tool(
       'integrations_hub_get_location_webhooks',
+      'Get location webhooks',
       'Read location-wide entity webhook destinations and per-URL event flags for a location accessible to the caller. The application ID checks developer ownership; the location API enforces user permissions. This reports configuration, not delivery status.',
       z.object({ ...partnerAndApp, location_id: positiveId }).strict(),
       { readOnly: true },
@@ -239,6 +244,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_change_location_webhooks',
+      'Add, change or remove location webhooks',
       'Plan or change the location-wide entity hook list and shared event selection. POST replaces the whole list and applies one selection to every URL. Review per-URL flags before applying; apply requires the plan snapshot and exact confirmation.',
       z
         .object({
@@ -307,6 +313,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_list_developer_accounts',
+      'List developer accounts',
       'List developer accounts owned by the current Altegio user. Secret fields in partner-system metadata are redacted.',
       z.object({}).strict(),
       { readOnly: true },
@@ -314,6 +321,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_create_developer_account',
+      'Create a developer account',
       'Plan or create a developer account. Any partner token returned upstream is redacted from the tool response.',
       z.object({ ...mutation, account: createAccountPayload }).strict(),
       {},
@@ -329,6 +337,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_update_developer_account',
+      'Update a developer account',
       'Plan or replace developer-account details. Send the complete current account payload.',
       z.object({ ...mutation, partner_id: positiveId, account: accountPayload }).strict(),
       {},
@@ -343,6 +352,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_delete_developer_account',
+      'Delete a developer account',
       'Delete a developer account. This is destructive and may orphan its management workflow.',
       z
         .object({ ...mutation, partner_id: positiveId, confirmation: z.string().optional() })
@@ -361,6 +371,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_list_applications',
+      'List applications',
       'List applications in a developer account, including card configuration, permissions, system-user ID, short links, and moderation state. Secret fields are redacted.',
       z.object({ partner_id: positiveId }).strict(),
       { readOnly: true },
@@ -371,6 +382,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_get_application',
+      'Get an application',
       'Get one owned application by filtering the authoritative developer-account application list.',
       z.object(partnerAndApp).strict(),
       { readOnly: true },
@@ -387,6 +399,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_get_catalog_metadata',
+      'Get Marketplace categories, channels and countries',
       'Get current Marketplace categories, channels, functionalities, and the general country dictionary used by application/account country IDs.',
       z.object({}).strict(),
       { readOnly: true },
@@ -402,6 +415,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_list_available_rights',
+      'List available permissions',
       'Return the current hierarchical permission dictionary available to Marketplace system users.',
       z.object({ partner_id: positiveId }).strict(),
       { readOnly: true },
@@ -413,6 +427,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_update_application',
+      'Replace application card and settings',
       'Plan or replace the complete Marketplace card and technical settings. Apply requires exact confirmation because omitted collections are cleared.',
       z
         .object({
@@ -446,6 +461,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_save_moderation_instructions',
+      'Save moderation instructions',
       'Plan or save connection and payment instructions before submitting an application for moderation.',
       z
         .object({
@@ -476,6 +492,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_submit_for_moderation',
+      'Submit an application for moderation',
       'Plan or submit a fully configured application for Marketplace moderation.',
       z.object({ ...mutation, ...partnerAndApp, confirmation: z.string().optional() }).strict(),
       {},
@@ -492,6 +509,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_list_entity_frames',
+      'List client, team member and visit frames',
       'List declared employee/client/visit iframe definitions. Declarations are copied to a location only during a later application installation.',
       z.object(partnerAndApp).strict(),
       { readOnly: true, outputSchema: entityFrameListOutput },
@@ -505,6 +523,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_replace_entity_frames',
+      'Replace client, team member and visit frames',
       'Plan or replace the full employee/client/visit declaration set. Omitted slugs are deleted. Existing installations are not updated or backfilled.',
       z
         .object({
@@ -549,6 +568,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_grant_location_access',
+      'Grant an application access to a location',
       'Plan or perform step 1 of installation: location owner grants access, producing pending (or immediate active for eligible draft/private apps). Apply requires exact confirmation.',
       z
         .object({
@@ -595,6 +615,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_activate_installation',
+      'Activate an installation',
       'Plan or perform step 2: activate a pending installation and configure entity webhooks/chat/tips/channels. Active state is treated idempotently.',
       z
         .object({
@@ -662,6 +683,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_get_installation_status',
+      'Get installation status and payments',
       'Get status, payments, and status-transition log for an owned application at one location.',
       z.object({ ...partnerAndApp, location_id: positiveId }).strict(),
       { readOnly: true },
@@ -674,6 +696,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_list_installations',
+      'List installations',
       'List locations connected to an owned application, with bounded pagination.',
       z
         .object({
@@ -693,6 +716,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_uninstall',
+      'Uninstall an application',
       'Plan or uninstall an application from a location. Requires an exact confirmation phrase.',
       z
         .object({
@@ -722,6 +746,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_notify_chat_message',
+      'Signal a new chat message',
       'Signal a new chat message so Biz.ERP highlights the chat frame and may create notifications/leads according to location settings.',
       z
         .object({
@@ -754,6 +779,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_install_sidebar_frame',
+      'Install or remove a sidebar frame',
       'Install or remove an internal chat/waiting_list/task_tracker sidebar frame. These types are distinct from developer employee/client/visit frames. This is also the way to set a chat frame on an installation that is already active, where a repeat activation callback is rejected.',
       z
         .object({
@@ -817,6 +843,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_toggle_sidebar_highlight',
+      'Turn a sidebar highlight on or off',
       'Enable or clear the highlight on an already installed sidebar frame, optionally for one user.',
       z
         .object({
@@ -860,6 +887,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_list_tariffs',
+      'List Marketplace tariffs',
       'List Marketplace billing tariffs and options for an owned application.',
       z.object(partnerAndApp).strict(),
       { readOnly: true },
@@ -872,6 +900,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_get_payment_link',
+      'Get a payment link',
       'Generate an Altegio-hosted Marketplace payment link for an installed location.',
       z
         .object({
@@ -892,6 +921,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_record_payment',
+      'Record an external payment',
       'Plan or record a successful external payment. This can unfreeze an installation. Requires a durable idempotency key and exact confirmation.',
       z
         .object({
@@ -941,6 +971,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_refund_payment',
+      'Mark a Marketplace payment as refunded',
       'Plan or report a Marketplace payment refund. Requires an exact confirmation phrase.',
       z
         .object({
@@ -963,6 +994,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_set_discount',
+      'Set a payment discount',
       'Plan or set the Marketplace payment discount for selected locations.',
       z
         .object({
@@ -994,6 +1026,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_update_notification_channel',
+      'Update SMS or WhatsApp channel availability',
       'Plan or update SMS/WhatsApp channel availability for a compatible installed application.',
       z
         .object({
@@ -1025,6 +1058,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_set_sms_sender_names',
+      'Set SMS sender names',
       'Plan or publish 1-20 SMS sender names for a compatible installed application.',
       z
         .object({
@@ -1055,6 +1089,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_get_statistics',
+      'Get application statistics',
       'Get owned-application views, pending grants, activations, new payments, and uninstalls for a date range.',
       z.object({ ...partnerAndApp, date_from: date, date_to: date }).strict(),
       { readOnly: true },
@@ -1068,6 +1103,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_get_conversion_statistics',
+      'Get funnel conversion statistics',
       'Get application and category-average Marketplace funnel conversion series.',
       z
         .object({
@@ -1098,6 +1134,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_list_reviews',
+      'List application reviews',
       'List public reviews for a Marketplace application.',
       z
         .object({ application_id: positiveId, page: z.number().int().positive().default(1) })
@@ -1111,6 +1148,7 @@ export function buildTools(config: Config, client = new MarketplaceClient(config
     ),
     tool(
       'integrations_hub_validate_lifecycle_callback',
+      'Validate a lifecycle callback',
       'Validate and normalize an uninstall/freeze/payment callback payload against the owned developer-account token without revealing it.',
       z
         .object({

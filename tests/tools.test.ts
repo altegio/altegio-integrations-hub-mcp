@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { createServer } from '../src/server.js';
 import { buildTools } from '../src/tools.js';
 import { FakeClient, testConfig } from './helpers.js';
 
@@ -21,6 +23,22 @@ describe('tool contracts', () => {
       ])
     );
     expect(tools.every((item) => !item.name.includes('backoffice'))).toBe(true);
+  });
+
+  test('every served tool has its own readable title, in both places a client may read', async () => {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const server = createServer(testConfig);
+    const client = new Client({ name: 'title-test', version: '1.0.0' });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const { tools } = await client.listTools();
+    await client.close();
+
+    expect(tools).toHaveLength(52);
+    for (const item of tools) {
+      expect(item.title, item.name).toMatch(/^[A-Z][^_]{3,63}$/);
+      expect(item.annotations?.title, item.name).toBe(item.title);
+    }
+    expect(new Set(tools.map((item) => item.title)).size).toBe(tools.length);
   });
 
   test('v3 is the only way to create an application', () => {

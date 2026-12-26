@@ -13,6 +13,7 @@
 - Isolate HTTP identities from local stdio configuration, validate Host/Origin, propagate cancellation and hide HTTP parser diagnostics.
 - Add package exports, isolated tarball checks, a generated tool inventory, container verification and contributor/release guidance.
 - Write one masked, bounded `tool_error` line to the server log for every tool call that ends with an error.
+- Give every tool a human-readable `title`, sent both at the top level of the tool and in its annotations.
 - Name the person behind an Altegio access token in `X-Altegio-User-Id` and `X-Altegio-User-Email` on HTTP responses, as Pro does, so the platform proxy logs Integrations Hub calls under the user instead of a token pseudonym.
 
 ## 0.1.0
