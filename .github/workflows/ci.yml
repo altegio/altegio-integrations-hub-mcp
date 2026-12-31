@@ -47,7 +47,10 @@ jobs:
           node-version-file: .nvmrc
       - name: Check runtime version alignment
         run: |
-          test "$(sort -u <(sed -nE 's/^FROM node:([0-9.]+)-.*/\1/p' Dockerfile))" = "$(cat .nvmrc)"
+          # Both stages use one release, and .nvmrc names its major. An image update needs no other edit.
+          version=$(sed -nE 's/^FROM node:([0-9.]+)-.*/\1/p' Dockerfile | sort -u)
+          test "$(wc -l <<< "$version")" = 1
+          test "${version%%.*}" = "$(cat .nvmrc)"
       - run: docker build --pull --build-arg VCS_REF="$GITHUB_SHA" -t altegio-integrations-hub-mcp:ci .
       - name: Scan the runtime image
         run: bash scripts/scan-image.sh altegio-integrations-hub-mcp:ci

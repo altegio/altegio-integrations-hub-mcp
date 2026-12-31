@@ -112,7 +112,7 @@ For a v1 application include the assets in the full application update:
 
 ## Run locally
 
-Use Node.js 26.13.0 and npm 12.2.2. Node.js 24.22.2 is also supported. The package has not been published to npm; run from a source checkout or build an installable tarball with `npm pack`.
+Use Node.js 26 and npm 12.2.2. Node.js 24.22.2 is also supported. The package has not been published to npm; run from a source checkout or build an installable tarball with `npm pack`.
 
 ```bash
 npx --yes npm@12.2.2 ci --ignore-scripts

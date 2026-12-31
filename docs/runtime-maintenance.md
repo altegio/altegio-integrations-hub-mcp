@@ -1,7 +1,7 @@
 # Runtime maintenance
 
-The container and CI use Node 22.23.4 LTS. Update both Dockerfile stages and
-`.nvmrc` together; CI checks their agreement. Preserve uid 1001 and the `/data`
+The Dockerfile pins the exact Node 26 LTS release in both stages. `.nvmrc` names
+the major; CI checks that the stages agree with each other and with that major. Preserve uid 1001 and the `/data`
 volume ownership when rebuilding. Dependency refreshes do not migrate the
 idempotency store format.
 

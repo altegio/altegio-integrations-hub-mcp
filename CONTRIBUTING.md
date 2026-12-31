@@ -4,7 +4,7 @@ This project manages developer-owned Altegio integrations. Marketplace moderatio
 
 ## Development
 
-Use Node.js 26.13.0 (the `.nvmrc` pin) and npm 12.2.2. Node.js 24.22.2 is also tested.
+Use Node.js 26 (`.nvmrc`) and npm 12.2.2. Node.js 24.22.2 is also tested.
 
 ```sh
 npx --yes npm@12.2.2 ci --ignore-scripts
